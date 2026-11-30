@@ -58,7 +58,11 @@ def get(url, retries=3, data=None, headers=None):
             if attempt == retries:
                 print(f"  ! {url[:80]} failed: {e}", file=sys.stderr)
                 return None
-            time.sleep(2 * attempt)
+            wait = 2 * attempt
+            if getattr(e, "code", None) == 429:  # rate limited: honor Retry-After, else back off hard (Workday)
+                ra = getattr(e, "headers", {}).get("Retry-After", "") if getattr(e, "headers", None) else ""
+                wait = min(int(ra), 60) if ra.isdigit() else 15 * attempt
+            time.sleep(wait)
 
 
 def strip_html(s):
@@ -231,12 +235,16 @@ def src_teamwork():
 def src_workday():
     """Company Workday boards (PGA TOUR, Titleist, TaylorMade...). Public JSON feed behind each company's careers site."""
     out = []
+    seen = load_seen()  # already-judged jobs get dropped later, so don't spend requests on their detail pages
     for b in CFG["workday_boards"]:
         base = f"https://{b['host']}/wday/cxs/{b['tenant']}/{b['site']}"
         posts, total = [], 1
         while len(posts) < min(total, 1000):  # Workday serves 20 per page; Topgolf alone has 700+ venue jobs
             body = json.dumps({"appliedFacets": {}, "limit": 20, "offset": len(posts), "searchText": ""}).encode()
-            t = get(base + "/jobs", data=body, headers={"Content-Type": "application/json", "Accept": "application/json"})
+            t = get(base + "/jobs", retries=5, data=body, headers={"Content-Type": "application/json", "Accept": "application/json"})
+            if t is None:  # a failed list page would silently cut the board short
+                print(f"  ! {b['name']} list stopped at {len(posts)} of {total} (rate limited?)", file=sys.stderr)
+                break
             try:
                 page = json.loads(t) if t else {}
             except json.JSONDecodeError:  # Workday serves an HTML maintenance page on some weekends
@@ -251,8 +259,9 @@ def src_workday():
             if not p.get("title") or not p.get("externalPath"):
                 continue  # Workday sometimes returns a stub posting with no title (crashed the 2026-10-28 run)
             desc = ""
-            if has(" " + p["title"].lower() + " ", CFG["dream_tech_words"]):  # details only for tech-ish roles
-                d = get(base + p["externalPath"], headers={"Accept": "application/json"})
+            seen_id = hashlib.sha1(f"{b['name']}|{p['title']}".lower().encode()).hexdigest()[:12]
+            if seen_id not in seen and has(" " + p["title"].lower() + " ", CFG["dream_tech_words"]):  # details only for new tech-ish roles
+                d = get(base + p["externalPath"], retries=5, headers={"Accept": "application/json"})
                 try:
                     desc = json.loads(d)["jobPostingInfo"].get("jobDescription", "") if d else ""
                 except (json.JSONDecodeError, KeyError):
