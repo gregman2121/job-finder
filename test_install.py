@@ -48,6 +48,19 @@ def test_fresh_install_into_missing_folder():
         assert (dst / "dashboard.py").read_text(encoding="utf-8") == "new" and (dst / "assets/dashboard.ico").exists()
 
 
+def test_short_8dot3_source_path():
+    # %TEMP% is often in short form (C:\\Users\\RUNNER~1\\...); the download lands there.
+    import ctypes
+    with tempfile.TemporaryDirectory(prefix="longfoldername_") as d:
+        src, dst = pathlib.Path(d, "source_folder_long"), pathlib.Path(d, "dst")
+        write(src, {"dashboard.py": "new", "assets/dashboard.ico": "ico"})
+        buf = ctypes.create_unicode_buffer(500)
+        ctypes.windll.kernel32.GetShortPathNameW(str(src), buf, 500)
+        assert "~" in buf.value, buf.value
+        copy(buf.value, dst)
+        assert (dst / "dashboard.py").read_text(encoding="utf-8") == "new" and (dst / "assets/dashboard.ico").exists()
+
+
 def test_store_stub_is_not_python():
     # A fresh PC: no py, and "python" is only the Microsoft Store stub, which writes to stderr.
     import os
@@ -66,4 +79,5 @@ if __name__ == "__main__":
     test_update_keeps_data()
     test_fresh_install_into_missing_folder()
     test_store_stub_is_not_python()
+    test_short_8dot3_source_path()
     print("ok")

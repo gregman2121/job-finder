@@ -28,10 +28,12 @@ function Test-DataPath([string]$Rel) {
 function Copy-AppFiles {
     # Copy every app file from $From into $To, folders included. Skips data paths; never deletes anything.
     param([string]$From, [string]$To)
-    $From = (Resolve-Path -LiteralPath $From).Path.TrimEnd('\')
+    # .NET keeps the base path exactly as given, so a short 8.3 path (C:\Users\RUNNER~1\...) can't skew $rel
+    $base = New-Object IO.DirectoryInfo ([IO.Path]::GetFullPath($From).TrimEnd('\'))
+    if (-not $base.Exists) { throw "The downloaded app folder is missing: $From" }
     New-Item -ItemType Directory -Force -Path $To | Out-Null
-    Get-ChildItem -LiteralPath $From -Recurse -File -Force | ForEach-Object {
-        $rel = $_.FullName.Substring($From.Length + 1)
+    $base.EnumerateFiles('*', [IO.SearchOption]::AllDirectories) | ForEach-Object {
+        $rel = $_.FullName.Substring($base.FullName.Length + 1)
         if (-not (Test-DataPath $rel)) {
             $target = Join-Path $To $rel
             New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
