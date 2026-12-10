@@ -111,9 +111,14 @@ CSS = """
 --muted:var(--p-inv-muted);--action:var(--p-inv-action);--action-ink:var(--p-inv-action-ink);--warn:#f0956a;--step:var(--p-inv-bg)}}
 @media (max-width:639px){:root{--gut:16px;--top:56px}}
 *{box-sizing:border-box}html,body{margin:0}
-body{background:var(--ground);color:var(--ink);font:400 16px/1.6 var(--font);-webkit-font-smoothing:antialiased}
+body{background:var(--ground);color:var(--ink);font:400 16px/1.6 var(--font);-webkit-font-smoothing:antialiased;
+font-variant-numeric:tabular-nums;caret-color:var(--action)}
+::selection{background:color-mix(in srgb,var(--action) 30%,transparent)}
 .wrap{max-width:1040px;margin:0 auto;padding:0 var(--gut)}
-.top{position:sticky;top:0;z-index:10;background:var(--ground);border-bottom:1px solid var(--line)}
+.top{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--ground) 72%,transparent);
+-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);
+box-shadow:0 1px 0 color-mix(in srgb,var(--ink) 8%,transparent)}
+@media (prefers-reduced-transparency:reduce){.top{background:var(--ground);backdrop-filter:none;-webkit-backdrop-filter:none}}
 .top .wrap{height:var(--top);display:flex;align-items:center;justify-content:space-between;gap:12px}
 .brand{font-weight:500;font-size:20px;letter-spacing:-.02em;color:var(--ink);text-decoration:none}
 main{padding:32px 0 64px}
@@ -126,6 +131,15 @@ p{margin:0 0 16px}.muted{color:var(--muted)}.small{font-size:14px}.label{font-si
 @media (max-width:639px){.card{padding:16px;border-radius:var(--r-md)}}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 16px}
 .scroll{flex-wrap:nowrap;overflow-x:auto;padding:2px 2px 4px;scrollbar-width:none}.scroll::-webkit-scrollbar{display:none}
+/* segmented control: one track, the chosen option sits raised in it (filters, sort, a job's status) */
+.seg{display:inline-flex;gap:2px;padding:3px;border-radius:calc(var(--r-sm) + 3px);
+background:color-mix(in srgb,var(--ink) 8%,transparent);flex:none}
+.seg>.btn{min-height:38px;padding:0 14px;font-size:15px;border:0;background:transparent;color:var(--muted);border-radius:var(--r-sm)}
+.seg>.btn[aria-current]{background:var(--card);color:var(--ink);
+box-shadow:0 1px 2px color-mix(in srgb,#000 18%,transparent),0 0 0 1px var(--line)}
+.seg>.btn[disabled]{cursor:default}
+@media (max-width:639px){.scroll{-webkit-mask-image:linear-gradient(90deg,#000 85%,transparent);
+mask-image:linear-gradient(90deg,#000 85%,transparent);padding-right:32px}}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 24px;
 border-radius:var(--r-sm);border:1px solid transparent;font:500 16px/1 var(--font);text-decoration:none;cursor:pointer;
 white-space:nowrap;-webkit-tap-highlight-color:transparent;flex:none;
@@ -138,7 +152,9 @@ transition:transform var(--m-out) var(--m-ease),background-color var(--m-out) va
 .btn:hover{transform:translateY(-1px);transition-duration:var(--m-in)}
 .btn--primary:hover{background:color-mix(in srgb,var(--action) 86%,var(--step))}
 .btn--secondary:not([aria-current]):hover{background:color-mix(in srgb,var(--ink) 6%,transparent);border-color:color-mix(in srgb,var(--ink) 55%,transparent)}
-a.job:hover{transform:translateY(-2px);border-color:var(--edge);box-shadow:0 8px 24px color-mix(in srgb,var(--ink) 10%,transparent);transition-duration:180ms}}
+a.job:hover{border-color:var(--edge);background:color-mix(in srgb,var(--ink) 3%,var(--card));transition-duration:var(--m-in)}
+.seg>.btn:not([aria-current]):hover{background:color-mix(in srgb,var(--ink) 7%,transparent);transform:none}}
+a.job:active{transform:scale(.995);transition-duration:var(--m-press)}
 .btn:active{transform:translateY(1px) scale(.985);transition-duration:var(--m-press)}
 :focus-visible{outline:2px solid var(--action);outline-offset:2px}
 @media (max-width:639px){.stack{flex-direction:column;align-items:stretch}.stack>.btn,.stack>form>.btn,.stack>button{width:100%}}
@@ -164,8 +180,13 @@ textarea:focus,select:focus,input:focus{outline:none;border-color:var(--action);
 @media (max-width:639px){.grid2{grid-template-columns:1fr}.rule{grid-template-columns:1fr 1fr;column-gap:12px;row-gap:0}
 .rule>label:first-child{grid-column:1/-1}.fill>.btn{flex:1 1 auto}}
 .flag{background:color-mix(in srgb,var(--warn) 10%,var(--card));border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);
-border-left-width:4px;border-radius:var(--r-sm);padding:12px 16px;margin:0 0 12px}
-.ok{border-left:4px solid var(--action);padding:12px 16px;border-radius:var(--r-sm);background:color-mix(in srgb,var(--action) 8%,var(--card));margin:0 0 16px}
+border-radius:var(--r-sm);padding:12px 16px;margin:0 0 12px}
+.ok{border:1px solid color-mix(in srgb,var(--action) 40%,transparent);padding:12px 16px;border-radius:var(--r-sm);
+background:color-mix(in srgb,var(--action) 10%,var(--card));margin:0 0 16px}
+.job .pay{color:var(--ink);font-weight:500}
+.peek{display:block;font-weight:400;font-size:14px;color:var(--muted);margin-top:2px;
+flex-basis:100%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+details summary{flex-wrap:wrap}details[open] .peek{display:none}
 pre{white-space:pre-wrap;font:400 16px/1.7 var(--font);margin:0}
 details summary{cursor:pointer;font-weight:500;min-height:44px;display:flex;align-items:center}
 details[open] summary{margin-bottom:12px}
@@ -285,23 +306,31 @@ def index():
                            ("company", "Company")))
 
     def card(r):
-        pay = f"${int(r['pay_max']):,}" if r["pay_max"].isdigit() else "Pay not listed"
+        pay = f"<span class=pay>${int(r['pay_max']):,}</span>" if r["pay_max"].isdigit() else "Pay not listed"
         hi = " hi" if r["score"].isdigit() and int(r["score"]) >= 80 else ""
         fit = f" · LLM fit {r['fit']}" if "fit" in r else ""
+        tag = f" · <span class=tag>{html.escape(r['status'])}</span>" if show == "all" else ""  # the tab already says it
         return (f"<a class=job href='{url_for('job', job_id=r['id'])}'><div class='score{hi}'>{html.escape(r['score'] or '–')}</div>"
                 f"<div><h3>{html.escape(r['title'][:110])}</h3>"
                 f"<p class=meta>{html.escape(r['company'])} · {html.escape(r['location'][:40])}</p>"
-                f"<p class=meta>{pay} · found {html.escape(r['found'])}"
-                f"{fit}"
-                f" · <span class=tag>{html.escape(r['status'])}</span></p>"
+                f"<p class=meta>{pay} · {ago(r['found'])}{fit}{tag}</p>"
                 f"</div></a>")
     phone = "".join(f"<p class='muted small'>On your phone: <span class=mono>http://{ip}:{PORT}</span></p>"
                     for ip in phone_ips())
     return page("Job finder", f"<h1>Jobs</h1><p class=muted>{len(rows)} {html.escape(show)} jobs from the last "
-                f"{days} days</p>{phone}<div class='row scroll'>{status_btns}</div>"
-                f"<div class='row scroll'><span class=label>Sort</span>{sort_btns}</div>"
+                f"{days} days</p>{phone}<div class='row scroll'><nav class=seg aria-label=Status>{status_btns}</nav></div>"
+                f"<div class='row scroll'><span class=label>Sort</span><nav class=seg aria-label=Sort>{sort_btns}</nav></div>"
                 f"<div class=jobs>{''.join(card(r) for r in rows) or '<div class=card>Nothing here yet.</div>'}</div>",
                 actions=btn("Settings", "/settings"))
+
+
+def ago(day):
+    """'Today', 'Yesterday', '3d ago' for an ISO date; anything unparseable comes back as-is."""
+    try:
+        n = (dt.date.today() - dt.date.fromisoformat(day)).days
+    except ValueError:
+        return html.escape(day)
+    return "Today" if n <= 0 else "Yesterday" if n == 1 else f"{n}d ago"
 
 
 def latest_letter(kit_text):
@@ -432,9 +461,12 @@ def job(job_id):
                 f"<span class=mono>{html.escape(row['score'] or '–')}</span></p>"
                 f"{fit_html}<div class='row fill'>{links}</div>"
                 f"<form method=post action='{url_for('status', job_id=job_id)}' class='row scroll'>"
-                f"<span class=label>Status</span>{status_btns}<input type=hidden name=reason></form>"
-                f"{notes_html}{msg_html}{err_html}{write_card}{'' if run else out}"
-                f"<details class=card><summary>Job posting</summary><pre>{html.escape(posting)}</pre></details>",
+                f"<span class=label>Status</span><div class=seg role=group aria-label=Status>{status_btns}</div>"
+                f"<input type=hidden name=reason></form>{notes_html}{msg_html}{err_html}"
+                # read the job before writing for it: posting first, then the letter you have, then the writer
+                f"<details class=card><summary>Job posting<span class=peek>{html.escape(' '.join(posting.split())[:240].rsplit(' ', 1)[0])}…"
+                f"</span></summary><pre>{html.escape(posting)}</pre></details>"
+                f"{'' if run else out}{write_card}",
                 refresh=3 if run else 0, actions=btn("← All jobs", "/"))
 
 
