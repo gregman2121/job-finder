@@ -303,6 +303,8 @@ def add_fact(fact, true):
 
 
 def contact_block():
+    if not FACTS.exists():  # no facts file yet (fresh clone, CI): drafts just go unsigned
+        return ""
     m = re.search(r"## Contact.*?\n(.+?)\n\n", FACTS.read_text(encoding="utf-8") + "\n\n", re.S)
     return m.group(1).strip() if m else ""
 

@@ -1,11 +1,16 @@
 # Job finder
 
+[![tests](https://github.com/gregman2121/job-finder/actions/workflows/tests.yml/badge.svg)](https://github.com/gregman2121/job-finder/actions/workflows/tests.yml)
+
 **Every morning, a short ranked list of jobs worth applying to, each linked to the employer's own posting.**
 
 A daily job-search pipeline that pulls listings from 8 free public sources, normalizes them into one
 schema, drops duplicates and reposts, scores each job against your titles, skills and pay floor, finds the
 posting on the employer's own hiring system, and writes a ranked report plus a tracker you can work from a
 local dashboard.
+
+**In daily use since October 2026:** 44 scheduled runs so far. A typical run fetches about 2,000 postings,
+finds about 84 it hasn't seen, and keeps about 5 worth reading (medians).
 
 ![Dashboard with demo data](assets/dashboard-demo.png)
 <sub>Dashboard shown with made-up demo jobs.</sub>
@@ -44,8 +49,14 @@ Core pipeline is pure Python standard library: no installs, no API keys, no acco
 - **Budget-aware model choice:** letters run on free Gemini or on your own Claude subscription through Claude Code
   (no API key); Auto reads your weekly Claude usage and steps from Opus to Sonnet to Haiku to Gemini as it runs low,
   by rules you set.
+- **Follow-ups that happen:** marking a job Applied starts a 7-day clock; quiet applications land in a Follow up
+  tab with a fact-checked email or a LinkedIn note held to the 300-character limit, using the same model choice as letters.
 - **Phone-ready dashboard:** a key-protected local web app you can reach over your home network or Tailscale, with
   live progress while a letter is written.
+- **Tested in CI:** tracker writes, triage, and the follow-up flow run on every push (GitHub Actions, Windows).
+
+![Follow-up card with demo data](assets/followup-demo.png)
+<sub>Follow-up card, made-up demo job.</sub>
 - **Private by default:** your answers, tracker, reports and letters are all git-ignored and never leave your machine.
 
 ## Quick start
