@@ -133,6 +133,44 @@ def test_key_step_saves_only_a_working_key():
         letters.test_key, dashboard.winsetup.set_user_env = real_test, real_set
 
 
+def test_facts_step_drafts_then_saves():
+    import json, os, pathlib, tempfile
+    import dashboard
+    calls, real_llm, had = [], letters.llm, os.environ.pop("GEMINI_API_KEY", None)
+    letters.llm = lambda system, prompt, **kw: calls.append((system, prompt, kw)) or "## Current role\n- Drafted"
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            c = fresh_app(d)
+            facts = pathlib.Path(d) / "my_facts.md"
+            page = c.get("/setup/3", **KW).get_data(as_text=True)
+            assert "sent to Google" in page and "disabled" in page  # no key: no drafting
+            os.environ["GEMINI_API_KEY"] = "k"
+            page = c.post("/setup/3", data={"action": "draft", "resume": "Jane, built X"}, **KW).get_data(as_text=True)
+            assert "- Drafted" in page and not facts.exists() and "Jane, built X" in calls[0][1]
+            assert calls[0][2].get("model") == "gemini"
+            r = c.post("/setup/3", data={"action": "save", "facts": "## Current role\n- Mine"}, **KW)
+            assert r.location.endswith("/setup/4") and "- Mine" in facts.read_text(encoding="utf-8")
+            assert json.loads((pathlib.Path(d) / "my_config.json").read_text(encoding="utf-8"))["triage"] is True
+    finally:
+        letters.llm = real_llm
+        os.environ.pop("GEMINI_API_KEY", None)
+        if had:
+            os.environ["GEMINI_API_KEY"] = had
+
+
+def test_facts_without_key_leaves_triage_off():
+    import os, pathlib, tempfile
+    had = os.environ.pop("GEMINI_API_KEY", None)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            c = fresh_app(d)
+            c.post("/setup/3", data={"action": "save", "facts": "x"}, **KW)
+            assert not (pathlib.Path(d) / "my_config.json").exists()
+    finally:
+        if had:
+            os.environ["GEMINI_API_KEY"] = had
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

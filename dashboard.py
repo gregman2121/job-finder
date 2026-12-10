@@ -842,6 +842,44 @@ def key_form():
             "follow-up drafts.</p></form>")
 
 
+def enable_triage_if_ready():
+    """LLM fit needs a key and a facts file; once both exist, switch it on for this person."""
+    if os.environ.get("GEMINI_API_KEY") and letters.FACTS.exists():
+        setup.save_config({"triage": True}, jf.HERE / "my_config.json")
+        jf.CFG["triage"] = True
+
+
+def step_facts():
+    f, note = request.form, ""
+    if request.method == "POST" and f.get("action") == "save":
+        letters.FACTS.write_text(f.get("facts", "").replace("\r\n", "\n"), encoding="utf-8")
+        enable_triage_if_ready()
+        return redirect("/setup/4")
+    if letters.FACTS.exists():
+        text = letters.FACTS.read_text(encoding="utf-8")
+    else:
+        text = (Path(__file__).parent / "facts.example.md").read_text(encoding="utf-8")
+    if request.method == "POST" and f.get("action") == "draft":
+        try:
+            text = letters.draft_facts(f.get("resume", ""))
+            note = "<div class=ok>Drafted. Read every line, fix anything wrong, then save.</div>"
+        except (Exception, SystemExit) as e:  # one sentence, never a traceback
+            note = f"<div class=flag>Couldn't draft it ({html.escape(str(e)[:120])}). Try again, or fill it in yourself.</div>"
+    has_key = bool(os.environ.get("GEMINI_API_KEY"))
+    return wizard_page(3, note + (
+        "<p class=muted>The letter writer only claims what's in this file, and a checker flags anything that isn't. "
+        "Be specific and honest.</p>"
+        "<form method=post><div class=card><h2>Start from your resume</h2>"
+        "<label class=field><span>Paste your resume text</span><textarea name=resume rows=6></textarea></label>"
+        f"<div class='row stack' style='margin:0'><button class='btn btn--secondary' name=action value=draft"
+        f"{'' if has_key else ' disabled'}>Draft from my resume</button></div>"
+        "<p class='muted small'>Your resume is sent to Google's free Gemini to draft this."
+        f"{'' if has_key else ' Add a Gemini key in step 2 to use this.'}</p></div>"
+        f"<div class=card><h2>Your facts</h2><textarea name=facts rows=18 class=mono>{html.escape(text)}</textarea></div>"
+        "<div class='row stack'><button class='btn btn--primary' name=action value=save>Save and continue</button>"
+        f"{btn('Back', '/setup/2')}</div></form>"))
+
+
 def step_placeholder(n):
     return wizard_page(n, f"<form method=post action='/setup/{n + 1 if n < 5 else 5}'><div class=card>"
                           f"<p>Coming soon.</p></div>{nav_row(n)}</form>")
@@ -856,6 +894,8 @@ def setup_wizard(n=1):
         return step_search()
     if n == 2:
         return step_key()
+    if n == 3:
+        return step_facts()
     if request.method == "POST":
         return redirect(f"/setup/{min(n + 1, 5)}")
     return step_placeholder(n)
