@@ -63,9 +63,10 @@ def triage(jobs, say=print):
     """{job id: {"fit", "reason", "model"}} for each job, from cache where possible. A job that fails twice
     is left out (and retried next time) rather than stopping the batch."""
     cache, out, last = load(), {}, 0.0
+    rules = letters.for_reader(RULES)  # the author's text unless my_config.json sets another pronoun
     for n, j in enumerate(jobs, 1):
         p = prompt(j)
-        key = f"{j['id']}:{hashlib.sha1((RULES + p).encode()).hexdigest()[:10]}"
+        key = f"{j['id']}:{hashlib.sha1((rules + p).encode()).hexdigest()[:10]}"
         if key in cache:
             out[j["id"]] = cache[key]
             continue
@@ -73,7 +74,7 @@ def triage(jobs, say=print):
             time.sleep(max(0.0, PACE - (time.time() - last)))
             last = time.time()
             try:
-                raw = letters.gemini(RULES, p, json_out=True)
+                raw = letters.gemini(rules, p, json_out=True)
                 got = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip()))
                 res = {"fit": max(0, min(100, int(got["fit"]))), "reason": str(got["reason"]).strip(),
                        "model": letters.gemini.used}

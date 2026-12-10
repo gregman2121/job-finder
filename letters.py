@@ -76,6 +76,26 @@ def draft_why(facts, title, posting, say=lambda msg: None, model="gemini", effor
     return " ".join(re.sub(r"\[(?:cite|\d)[^\]]*\]", "", text).replace("**", "").split())
 
 
+PRONOUNS = {"she": {"he": "she", "him": "her", "his": "her", "himself": "herself"},
+            "they": {"he": "they", "him": "them", "his": "their", "himself": "themselves"}}
+THEY_VERBS = {"does he": "do they", "he is": "they are", "he lacks": "they lack", "he wants": "they want"}
+
+
+def for_reader(text, pronoun=None):
+    """The prompts are written about 'he' (the author). For she/they, swap the pronouns (and the few verbs that
+    change with 'they'). 'he', or no "pronoun" in the config, returns the text untouched so cached scores stay valid."""
+    pronoun = pronoun or jf.CFG.get("pronoun", "he")
+    if pronoun not in PRONOUNS:
+        return text
+    if pronoun == "they":
+        for a, b in THEY_VERBS.items():
+            text = re.sub(rf"\b{a}\b", lambda m: b.capitalize() if m.group()[0].isupper() else b, text, flags=re.I)
+    words = PRONOUNS[pronoun]
+    return re.sub(r"\b(he|him|his|himself)\b",
+                  lambda m: words[m.group().lower()].capitalize() if m.group()[0].isupper() else words[m.group().lower()],
+                  text, flags=re.I)
+
+
 CLAUDE_MODELS = ["sonnet", "haiku", "opus"]  # Claude Code model aliases; they run on your Claude plan
 MODELS = ["auto", *CLAUDE_MODELS, "gemini"]
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
@@ -164,6 +184,7 @@ def usage_line():
 def llm(system, prompt, json_out=False, say=lambda msg: None, model="gemini", effort=""):
     """Ask one model. A Claude model runs your own Claude Code login (no API key; counts against your Claude
     plan) and falls back to Gemini if it fails."""
+    system = for_reader(system)
     if model in CLAUDE_MODELS:
         try:
             text = claude_code(system, prompt, say, model, effort)
@@ -361,6 +382,7 @@ def write_followup(job_id, kind, applied="", followed="", say=lambda msg: None, 
     human = lambda iso: f"{dt.date.fromisoformat(iso):%B} {dt.date.fromisoformat(iso).day}"  # "November 28"
     when = (f"He applied on {human(applied)}." if applied else "Applied date unknown.") + (
         f" He already followed up once on {human(followed)}; this is a second, shorter nudge." if followed else "")
+    when = for_reader(when)
     say(f"Step 1 of 2: writing the {'LinkedIn note' if kind == 'linkedin' else 'email'}")
     text = llm(FOLLOWUP_RULES[kind], f"FACTS:\n{facts}\n\nJOB: {title}\n\nNOTES: {when}\n\n"
                                      f"JOB POSTING:\n{posting or '(not saved)'}", say=say, **use)

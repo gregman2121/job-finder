@@ -11,11 +11,11 @@ City, ST | (555) 555-5555 | you@example.com | linkedin.com/in/you
 ## Current role
 - Title, employer, dates. Team, who you support, scale (sites, users, volume).
 
-## Things he built or runs
+## Things you built or run
 - One line per project: what it does, the tools, and a real number if you have one.
 - Say which ones you built and which you maintain. The writer follows your wording.
 
-## Skills he can claim
+## Skills you can claim
 - Languages, platforms, tools. Note limits, e.g. "SQL (basic)".
 
 ## Education and certifications
