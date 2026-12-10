@@ -171,6 +171,79 @@ def test_facts_without_key_leaves_triage_off():
             os.environ["GEMINI_API_KEY"] = had
 
 
+def fake_run(out, code=0, seen=None):
+    import subprocess
+    def run(cmd, **kw):
+        if seen is not None:
+            seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, code, out, "Access is denied." if code else "")
+    return run
+
+
+def task_json(d, name="Job Finder (7 AM)"):
+    import json
+    return json.dumps({"Name": name, "Path": "\\", "Args": "-X utf8 job_finder.py", "Dir": str(d),
+                       "Next": "2026-12-11 06:00", "Time": "06:00"})
+
+
+def test_find_daily_task():
+    import json, pathlib, tempfile, winsetup
+    with tempfile.TemporaryDirectory() as d:
+        d = pathlib.Path(d)
+        t = winsetup.find_daily_task(d, run=fake_run(task_json(d)))
+        assert t == {"name": "Job Finder (7 AM)", "path": "\\", "next_run": "2026-12-11 06:00", "time": "06:00"}
+        other = json.dumps([json.loads(task_json(d / "elsewhere", "Other")), json.loads(task_json(str(d).upper() + "\\"))])
+        assert winsetup.find_daily_task(d, run=fake_run(other))["path"] == "\\"  # case and trailing slash ignored
+        assert winsetup.find_daily_task(d, run=fake_run(task_json(d / "elsewhere"))) is None
+        assert winsetup.find_daily_task(d, run=fake_run("")) is None  # no tasks at all
+        try:
+            winsetup.find_daily_task(d, run=fake_run("", code=1))
+            raise AssertionError("expected TaskError")
+        except winsetup.TaskError as e:
+            assert str(e)
+
+
+def test_create_task_escapes_quotes():
+    import pathlib, winsetup
+    seen = []
+    d = pathlib.Path("C:/Users/o'brien/JobFinder")
+    winsetup.create_daily_task(d, d / ".venv/Scripts/pythonw.exe", "07:30", run=fake_run(task_json(d), seen=seen))
+    script = seen[0][-1]
+    assert "o''brien" in script and "Register-ScheduledTask" in script and "'07:30'" in script
+    assert "StartWhenAvailable" in script
+
+
+def test_daily_step_reuses_existing_task():
+    import tempfile
+    import dashboard
+    real = (dashboard.winsetup.find_daily_task, dashboard.winsetup.create_daily_task, dashboard.winsetup.set_task_time)
+    made, moved = [], []
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            c = fresh_app(d)
+            task = {"name": "Job Finder (7 AM)", "path": "\\", "next_run": "2026-12-11 06:00", "time": "06:00"}
+            dashboard.winsetup.find_daily_task = lambda app_dir: task
+            dashboard.winsetup.create_daily_task = lambda *a: made.append(a)
+            dashboard.winsetup.set_task_time = lambda t, at: moved.append(at) or {**t, "time": at}
+            page = c.get("/setup/4", **KW).get_data(as_text=True)
+            assert "Job Finder (7 AM)" in page and "2026-12-11 06:00" in page
+            r = c.post("/setup/4", data={"at": "08:15", "action": "save"}, **KW)
+            assert moved == ["08:15"] and made == [] and r.location.endswith("/setup/5")
+            dashboard.winsetup.find_daily_task = lambda app_dir: None
+            dashboard.winsetup.create_daily_task = lambda app_dir, py, at: made.append(at) or task
+            assert "Set it up" in c.get("/setup/4", **KW).get_data(as_text=True)
+            c.post("/setup/4", data={"at": "07:00", "action": "save"}, **KW)
+            assert made == ["07:00"]
+
+            def refuse(*a):
+                raise dashboard.winsetup.TaskError("Windows wouldn't make the task.")
+            dashboard.winsetup.find_daily_task = refuse
+            page = c.get("/setup/4", **KW).get_data(as_text=True)
+            assert "make the task" in page and "Task Scheduler" in page and "/setup/5" in page
+    finally:
+        dashboard.winsetup.find_daily_task, dashboard.winsetup.create_daily_task, dashboard.winsetup.set_task_time = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

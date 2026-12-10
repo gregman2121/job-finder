@@ -15,6 +15,7 @@ import mimetypes
 import os
 import socket
 import subprocess
+import sys
 import shutil
 import threading
 import time
@@ -880,6 +881,50 @@ def step_facts():
         f"{btn('Back', '/setup/2')}</div></form>"))
 
 
+def pythonw():
+    """The windowless Python next to the one running the dashboard (the .venv's, for an installed copy)."""
+    exe = Path(sys.executable)
+    return exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe
+
+
+MANUAL_TASK = ("Open Task Scheduler, choose Create Basic Task, pick Daily, and set it to start <span class=mono>"
+               "{py}</span> with arguments <span class=mono>-X utf8 job_finder.py</span>, starting in <span class=mono>"
+               "{dir}</span>.")
+
+
+def step_daily():
+    note, task = "", None
+    try:
+        task = winsetup.find_daily_task(jf.HERE)
+        if request.method == "POST":
+            at = request.form.get("at", "")
+            if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
+                raise winsetup.TaskError("Pick a time, like 07:00.")
+            if task:
+                winsetup.set_task_time(task, at)
+            else:
+                winsetup.create_daily_task(jf.HERE, pythonw(), at)
+            return redirect("/setup/5")
+    except winsetup.TaskError as e:
+        manual = MANUAL_TASK.format(py=html.escape(str(pythonw())), dir=html.escape(str(jf.HERE)))
+        return wizard_page(4, f"<div class=flag>{html.escape(str(e))}</div><div class=card><p>You can do it by hand "
+                              f"instead: {manual}</p></div><div class='row stack'>{btn('Continue', '/setup/5')}"
+                              f"{btn('Back', '/setup/3')}</div>")
+    if task:
+        intro = (f"<p>Already set up: <b>{html.escape(task['name'])}</b> runs every day at {html.escape(task['time'])}. "
+                 f"Next run: {html.escape(task['next_run'] or 'not scheduled')}.</p>"
+                 "<p class=muted>Change the time below, or just continue.</p>")
+        label, at = "Save time and continue", task["time"] or "07:00"
+    else:
+        intro = ("<p>The search can run by itself every morning, so new jobs are waiting when you open this page. "
+                 "If the computer is off at that time, it runs the next time you sign in.</p>")
+        label, at = "Set it up", "07:00"
+    return wizard_page(4, note + f"<form method=post><div class=card>{intro}"
+                          f"<label class=field><span>Time of day</span><input name=at type=time value='{at}'></label></div>"
+                          f"<div class='row stack'><button class='btn btn--primary' name=action value=save>{label}</button>"
+                          f"{btn('Skip', '/setup/5')}{btn('Back', '/setup/3')}</div></form>")
+
+
 def step_placeholder(n):
     return wizard_page(n, f"<form method=post action='/setup/{n + 1 if n < 5 else 5}'><div class=card>"
                           f"<p>Coming soon.</p></div>{nav_row(n)}</form>")
@@ -896,6 +941,8 @@ def setup_wizard(n=1):
         return step_key()
     if n == 3:
         return step_facts()
+    if n == 4:
+        return step_daily()
     if request.method == "POST":
         return redirect(f"/setup/{min(n + 1, 5)}")
     return step_placeholder(n)
