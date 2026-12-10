@@ -725,8 +725,12 @@ STEP_TITLES = ["Your search", "Gemini key", "Your facts", "Daily run", "First se
 
 
 def setup_done():
-    """A new install has no my_config.json until step 1 is saved; until then '/' sends you to the wizard."""
-    return (jf.HERE / "my_config.json").exists()
+    """Step 1 saved (my_config.json has your searches); until then '/' sends you to the wizard. Other steps may
+    write my_config.json first (triage on), so the file existing isn't enough."""
+    try:
+        return "searches" in json.loads((jf.HERE / "my_config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
 
 
 def setup_status():
@@ -776,7 +780,8 @@ def search_answers():
     if not setup_done():  # a friend's first run: nothing of the author's carried over
         return {"titles": "", "salary_min": "100k", "state": "", "relocate": False, "places": "", "industry": "",
                 "skills": "", "gaps": "", "pronoun": "they"}
-    c, home = jf.CFG, jf.CFG.get("col", {}).get("home_name", "UT")
+    c, home = jf.CFG, jf.CFG.get("col", {}).get("home_name", "")
+    home = home.upper() if home.upper() in setup.CFG["col"]["states"] else ""  # older configs say "Utah"
     places = c.get("preferred_places", [])
     relocate = bool(places) and places != [f", {home.lower()}"]
     industry = c["packs"][0] if c.get("packs") else ", ".join(c.get("dream_terms", []))
@@ -792,8 +797,11 @@ def step_search():
         f = request.form
         a = {k: f.get(k, "") for k in ("titles", "salary_min", "state", "places", "industry", "skills", "gaps", "pronoun")}
         a["relocate"] = f.get("relocate") == "yes"
+        was, fresh = search_answers(), not setup_done()
+        state_changed = fresh or a["state"].upper() != was["state"].upper()
         problem = ("Add at least one job title." if not setup.words(a["titles"]) else
-                   "Choose the state you live in." if a["state"].upper() not in setup.CFG["col"]["states"] else "")
+                   "Choose the state you live in." if state_changed and a["state"].upper() not in setup.CFG["col"]["states"]
+                   else "")
         if problem:
             return wizard_page(1, f"<div class=flag>{problem}</div>" + search_form(a))
         try:
@@ -801,6 +809,16 @@ def step_search():
         except ValueError:
             return wizard_page(1, "<div class=flag>The minimum pay should be a number, like 95000 or 95k.</div>"
                                + search_form(a))
+        if not fresh:  # re-running setup: only rewrite the answers you changed, so hand-tuned settings stay
+            same = lambda *keys: all(str(a[k]).strip().lower() == str(was[k]).strip().lower() for k in keys)
+            groups = {("titles",): ("title_tiers", "searches", "title_exclude"), ("salary_min",): ("salary_min",),
+                      ("state",): ("col",), ("relocate", "places", "state"): ("preferred_places", "preferred_label"),
+                      ("industry",): ("packs", "dream_terms", "dream_label"), ("skills",): ("skills",),
+                      ("gaps",): ("gaps",), ("pronoun",): ("pronoun",)}
+            for fields, keys in groups.items():
+                if same(*fields):
+                    for k in keys:
+                        mine.pop(k, None)
         setup.save_config(mine, jf.HERE / "my_config.json")
         jf.layer(jf.CFG, mine)  # the running dashboard uses the new answers right away
         return redirect("/setup/2")
@@ -832,7 +850,7 @@ def step_key():
     if request.method == "POST":
         if request.form.get("action") == "skip":
             return redirect("/setup/3")
-        key = request.form.get("key", "").strip().strip("'\"").strip()
+        key = letters.clean_key(request.form.get("key", ""))
         works, msg = letters.test_key(key)
         if works:
             try:
@@ -877,14 +895,24 @@ def enable_triage_if_ready():
 
 def step_facts():
     f, note = request.form, ""
-    if request.method == "POST" and f.get("action") == "save":
-        letters.FACTS.write_text(f.get("facts", "").replace("\r\n", "\n"), encoding="utf-8")
-        enable_triage_if_ready()
+    template = (Path(__file__).parent / "facts.example.md").read_text(encoding="utf-8")
+    if request.method == "POST" and f.get("action") == "skip":
         return redirect("/setup/4")
-    if letters.FACTS.exists():
+    if request.method == "POST" and f.get("action") == "save":
+        text = f.get("facts", "").replace("\r\n", "\n")
+        if text.strip() == template.strip() or "Your Name" in text:
+            note = ("<div class=flag>This is still the example. Put in your own details (your name and contact "
+                    "line too), or press Skip for now.</div>")
+        else:
+            letters.FACTS.write_text(text, encoding="utf-8")
+            enable_triage_if_ready()
+            return redirect("/setup/4")
+    if note:
+        text = f.get("facts", "")
+    elif letters.FACTS.exists():
         text = letters.FACTS.read_text(encoding="utf-8")
     else:
-        text = (Path(__file__).parent / "facts.example.md").read_text(encoding="utf-8")
+        text = template
     if request.method == "POST" and f.get("action") == "draft":
         try:
             text = letters.draft_facts(f.get("resume", ""))
@@ -903,7 +931,9 @@ def step_facts():
         f"{'' if has_key else ' Add a Gemini key in step 2 to use this.'}</p></div>"
         f"<div class=card><h2>Your facts</h2><textarea name=facts rows=18 class=mono>{html.escape(text)}</textarea></div>"
         "<div class='row stack'><button class='btn btn--primary' name=action value=save>Save and continue</button>"
-        f"{btn('Back', '/setup/2')}</div></form>"))
+        "<button class='btn btn--secondary' name=action value=skip>Skip for now</button>"
+        f"{btn('Back', '/setup/2')}</div><p class='muted small'>Without facts you get jobs and scores, but no LLM fit "
+        "or letters.</p></form>"))
 
 
 def pythonw():
@@ -925,13 +955,18 @@ def step_daily():
             at = request.form.get("at", "")
             if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
                 raise winsetup.TaskError("Pick a time, like 07:00.")
-            if task:
+            if task and at != task["time"]:
                 winsetup.set_task_time(task, at)
+            elif task:
+                pass  # same time: leave the task alone
             else:
                 winsetup.create_daily_task(jf.HERE, pythonw(), at)
             return redirect("/setup/5")
     except winsetup.TaskError as e:
         manual = MANUAL_TASK.format(py=html.escape(str(pythonw())), dir=html.escape(str(jf.HERE)))
+        if task:  # it exists: never tell anyone to make a second one
+            manual = (f"open Task Scheduler, double-click <b>{html.escape(task['name'])}</b>, and change its time on "
+                      "the Triggers tab.")
         return wizard_page(4, f"<div class=flag>{html.escape(str(e))}</div><div class=card><p>You can do it by hand "
                               f"instead: {manual}</p></div><div class='row stack'>{btn('Continue', '/setup/5')}"
                               f"{btn('Back', '/setup/3')}</div>")

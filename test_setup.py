@@ -315,6 +315,122 @@ def test_settings_shows_setup_status():
             os.environ["GEMINI_API_KEY"] = had
 
 
+def test_task_output_problems_are_task_errors():
+    import pathlib, subprocess, winsetup
+    seen = []
+    def run_with(out):
+        def run(cmd, **kw):
+            seen.append(kw)
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+        return run
+    assert winsetup.find_daily_task(pathlib.Path("."), run=run_with(None)) is None  # no crash: just no task
+    try:
+        winsetup.find_daily_task(pathlib.Path("."), run=run_with("not json"))
+        raise AssertionError("expected TaskError")
+    except winsetup.TaskError:
+        pass
+    assert seen[0].get("encoding") == "utf-8"
+    assert "OutputEncoding" in winsetup.LIST_TASKS
+
+
+def test_new_task_runs_on_battery():
+    import pathlib, winsetup
+    seen = []
+    d = pathlib.Path("C:/x")
+    winsetup.create_daily_task(d, d / "pythonw.exe", "07:00", run=fake_run(task_json(d), seen=seen))
+    assert "-AllowStartIfOnBatteries" in seen[0][-1] and "-DontStopIfGoingOnBatteries" in seen[0][-1]
+
+
+def test_odd_pasted_keys_get_a_sentence():
+    for key in ("\u201cAIzaFAKE\u201d", "AIza\u200bFAKE", "AIzaé"):
+        ok, msg = letters.test_key(key) if key != "AIza\u200bFAKE" else (None, None)
+        if key == "AIza\u200bFAKE":
+            continue
+        assert ok is False and msg, (key, ok, msg)
+    import urllib.request
+    seen, real = [], urllib.request.urlopen
+
+    def capture(req, timeout=0):
+        seen.append(req.get_header("X-goog-api-key"))
+        raise OSError("offline")
+    urllib.request.urlopen = capture
+    try:
+        letters.test_key("\u201cAIza\u200bFAKE\u201d ")
+    finally:
+        urllib.request.urlopen = real
+    assert seen == ["AIzaFAKE"], seen
+
+
+def test_resaving_search_keeps_untouched_answers():
+    import json, pathlib, tempfile
+    import dashboard
+    mine = {"searches": ["automation engineer"], "salary_min": 100000, "col": {"home": 98.864, "home_name": "Utah"},
+            "preferred_places": ["florida", ", fl", "melbourne, fl"], "preferred_label": "Florida",
+            "skills": ["python"], "gaps": [], "packs": [], "dream_terms": ["golf"], "dream_label": "golf"}
+    saved = {k: dashboard.jf.CFG.get(k) for k in mine}
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            c = fresh_app(d)
+            cfg = pathlib.Path(d) / "my_config.json"
+            cfg.write_text(json.dumps(mine), encoding="utf-8")
+            dashboard.jf.CFG.update(json.loads(json.dumps(mine)))
+            a = dashboard.search_answers()
+            form = {**a, "relocate": "yes" if a["relocate"] else "no", "salary_min": "120k"}
+            r = c.post("/setup/1", data=form, **KW)
+            assert r.status_code == 302, r.get_data(as_text=True)[-300:]
+            after = json.loads(cfg.read_text(encoding="utf-8"))
+            assert after["salary_min"] == 120000
+            for k in ("col", "preferred_places", "preferred_label", "searches", "dream_terms"):
+                assert after[k] == mine[k], k
+            assert "title_tiers" not in after and "title_exclude" not in after
+    finally:
+        dashboard.jf.CFG.update(saved)
+
+
+def test_config_without_search_answers_is_not_setup():
+    import pathlib, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        c = fresh_app(d)
+        (pathlib.Path(d) / "my_config.json").write_text('{"triage": true}', encoding="utf-8")
+        assert c.get("/", **KW).location.endswith("/setup/1")
+
+
+def test_facts_template_is_not_saved_and_can_be_skipped():
+    import pathlib, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        c = fresh_app(d)
+        facts = pathlib.Path(d) / "my_facts.md"
+        template = (pathlib.Path(__file__).parent / "facts.example.md").read_text(encoding="utf-8")
+        page = c.post("/setup/3", data={"action": "save", "facts": template}, **KW).get_data(as_text=True)
+        assert not facts.exists() and "still the example" in page
+        assert "Skip for now" in page
+        r = c.post("/setup/3", data={"action": "skip"}, **KW)
+        assert r.location.endswith("/setup/4") and not facts.exists()
+
+
+def test_existing_task_time_change():
+    import tempfile
+    import dashboard
+    real = (dashboard.winsetup.find_daily_task, dashboard.winsetup.set_task_time)
+    moved = []
+    task = {"name": "Job Finder (7 AM)", "path": "\\", "next_run": "x", "time": "06:00"}
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            c = fresh_app(d)
+            dashboard.winsetup.find_daily_task = lambda app_dir: task
+            dashboard.winsetup.set_task_time = lambda t, at: moved.append(at)
+            r = c.post("/setup/4", data={"at": "06:00", "action": "save"}, **KW)
+            assert moved == [] and r.location.endswith("/setup/5")
+
+            def refuse(t, at):
+                raise dashboard.winsetup.TaskError("Windows wouldn't change it.")
+            dashboard.winsetup.set_task_time = refuse
+            page = c.post("/setup/4", data={"at": "08:00", "action": "save"}, **KW).get_data(as_text=True)
+            assert "change its time" in page and "Create Basic Task" not in page
+    finally:
+        dashboard.winsetup.find_daily_task, dashboard.winsetup.set_task_time = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

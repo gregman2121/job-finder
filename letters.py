@@ -276,11 +276,18 @@ def gemini(system, prompt, json_out=False, say=lambda msg: None):
     raise RuntimeError("Every Gemini model is busy. Try again in a few minutes.\n" + "\n".join(errors))
 
 
+def clean_key(key):
+    """A pasted key without spaces, invisible characters or quotes (straight or the curly ones phones and Word add)."""
+    return re.sub("[\\s\u200b\u200c\u200d\u2060\ufeff'\"\u2018\u2019\u201c\u201d]", "", key or "")
+
+
 def test_key(key):
     """One tiny Gemini call with a pasted key. Returns (works, one sentence for the setup page)."""
-    key = key.strip().strip("'\"").strip()
+    key = clean_key(key)
     if not key:
         return False, "Paste the key first."
+    if not key.isascii():
+        return False, "That doesn't look like a key. Copy it again from AI Studio and paste only the key."
     body = {"contents": [{"role": "user", "parts": [{"text": "Reply with the single word OK."}]}]}
     req = urllib.request.Request(API.format(model=jf.CFG["letter_models"][0]), data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", "x-goog-api-key": key})

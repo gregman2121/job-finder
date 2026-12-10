@@ -7,7 +7,7 @@ def set_user_env(name, value):
     """Save a user environment variable (HKCU\\Environment, like setx) and tell running programs it changed,
     so new windows and the daily task see it. Also set it for this running dashboard."""
     import ctypes
-    import winreg  # Windows only: raises ImportError (an OSError cousin) elsewhere
+    import winreg  # Windows only
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
         winreg.SetValueEx(k, name, 0, winreg.REG_SZ, value)
     result = ctypes.c_ulong()
@@ -21,26 +21,31 @@ class TaskError(Exception):
 
 def ps_quote(value):
     """A PowerShell single-quoted literal: nothing inside is expanded, a quote is doubled."""
-    return "'" + str(value).replace("'", "''") + "'"
+    text = str(value)
+    for q in "'\u2018\u2019\u201a\u201b":  # PowerShell treats the curly single quotes as quotes too
+        text = text.replace(q, q + q)
+    return "'" + text + "'"
 
 
-LIST_TASKS = """@(Get-ScheduledTask | Where-Object { $_.Actions.Arguments -match 'job_finder\\.py' } | ForEach-Object {
+UTF8_OUT = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "  # else a name like Muller-with-umlaut arrives garbled
+
+LIST_TASKS = UTF8_OUT + """@(Get-ScheduledTask | Where-Object { $_.Actions.Arguments -match 'job_finder\\.py' } | ForEach-Object {
   $n = (Get-ScheduledTaskInfo -TaskName $_.TaskName -TaskPath $_.TaskPath).NextRunTime
   [pscustomobject]@{ Name = $_.TaskName; Path = $_.TaskPath; Args = $_.Actions[0].Arguments
-    Dir = $_.Actions[0].WorkingDirectory; Time = "$($_.Triggers[0].StartBoundary)".Substring(11, 5)
+    Dir = $_.Actions[0].WorkingDirectory; Time = $(if ("$($_.Triggers[0].StartBoundary)".Length -ge 16) { "$($_.Triggers[0].StartBoundary)".Substring(11, 5) } else { '' })
     Next = $(if ($n) { $n.ToString('yyyy-MM-dd HH:mm') } else { '' }) } }) | ConvertTo-Json"""
 
 
 def powershell(script, run):
     import subprocess
     try:
-        r = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                capture_output=True, text=True, timeout=60)
+        r = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", UTF8_OUT + script],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         raise TaskError("Windows PowerShell didn't answer, so the daily run couldn't be checked.")
     if r.returncode:
         raise TaskError("Windows wouldn't set up the daily run (" + (r.stderr or "").strip()[:100] + ").")
-    return r.stdout
+    return r.stdout or ""
 
 
 def same_dir(a, b):
@@ -52,7 +57,10 @@ def find_daily_task(app_dir, run=None):
     import json
     import subprocess
     out = powershell(LIST_TASKS, run or subprocess.run).strip()
-    tasks = json.loads(out) if out else []
+    try:
+        tasks = json.loads(out) if out else []
+    except ValueError:
+        raise TaskError("Windows gave an answer about the daily run that couldn't be read.")
     for t in tasks if isinstance(tasks, list) else [tasks]:  # PowerShell 5 turns a one-item array into an object
         if "job_finder.py" in (t.get("Args") or "") and same_dir(t.get("Dir") or "", app_dir):
             return {"name": t["Name"], "path": t["Path"], "next_run": t.get("Next", ""), "time": t.get("Time", "")}
@@ -66,7 +74,7 @@ def create_daily_task(app_dir, pythonw, at, run=None):
     powershell(
         f"$a = New-ScheduledTaskAction -Execute {ps_quote(pythonw)} -Argument '-X utf8 job_finder.py' "
         f"-WorkingDirectory {ps_quote(app_dir)}; $t = New-ScheduledTaskTrigger -Daily -At {ps_quote(at)}; "
-        f"$s = New-ScheduledTaskSettingsSet -StartWhenAvailable; "
+        f"$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; "
         f"Register-ScheduledTask -TaskName 'Job finder daily' -Action $a -Trigger $t -Settings $s | Out-Null", run)
     return find_daily_task(app_dir, run)
 

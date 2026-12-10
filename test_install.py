@@ -48,10 +48,22 @@ def test_fresh_install_into_missing_folder():
         assert (dst / "dashboard.py").read_text(encoding="utf-8") == "new" and (dst / "assets/dashboard.ico").exists()
 
 
+def test_store_stub_is_not_python():
+    # A fresh PC: no py, and "python" is only the Microsoft Store stub, which writes to stderr.
+    import os
+    apps = os.path.join(os.environ["LOCALAPPDATA"], "Microsoft", "WindowsApps")
+    script = (f"$ErrorActionPreference = 'Stop'; $env:Path = '{apps};C:\\Windows\\System32;C:\\Windows\\System32\\WindowsPowerShell\\v1.0'; "
+              f". '{HERE / 'install.ps1'}'; $p = Find-Python; if ($p) {{ 'found:' + $p }} else {{ 'none' }}")
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.strip() == "none", (r.stdout, r.stderr)
+
+
 if __name__ == "__main__":
     if sys.platform != "win32":
         print("skipped (Windows only)")
         sys.exit()
     test_update_keeps_data()
     test_fresh_install_into_missing_folder()
+    test_store_stub_is_not_python()
     print("ok")

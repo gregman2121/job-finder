@@ -41,15 +41,26 @@ function Copy-AppFiles {
 }
 
 function Find-Python {
-    # A Python 3.9 or newer: the py launcher first, then python on PATH (the Store stub prints nothing here).
+    # A Python 3.9 or newer: the py launcher first, then python on PATH. Skips the Microsoft Store stub in
+    # WindowsApps, and judges by exit code: in PS 5.1 a native program's stderr would otherwise stop the script.
+    $ErrorActionPreference = 'Continue'
     foreach ($cmd in @(@('py', '-3'), @('python'))) {
-        if (Get-Command $cmd[0] -ErrorAction SilentlyContinue) {
+        $found = Get-Command $cmd[0] -CommandType Application -ErrorAction SilentlyContinue |
+            Where-Object { $_.Source -notmatch '\\WindowsApps\\' } | Select-Object -First 1
+        if ($found) {
             $rest = @($cmd | Select-Object -Skip 1)
-            $exe = & $cmd[0] @rest -c "import sys; print(sys.executable if sys.version_info >= (3, 9) else '')" 2>$null
+            $exe = & $found.Source @rest -c "import sys; print(sys.executable if sys.version_info >= (3, 9) else '')" 2>$null
             if ($LASTEXITCODE -eq 0 -and $exe) { return ([string]$exe).Trim() }
         }
     }
     return $null
+}
+
+function Test-Venv([string]$VenvPy) {
+    $ErrorActionPreference = 'Continue'  # a broken venv prints to stderr; that must mean "repair", not "stop"
+    if (-not (Test-Path -LiteralPath $VenvPy)) { return $false }
+    & $VenvPy --version *> $null
+    return ($LASTEXITCODE -eq 0)
 }
 
 function Install-Python {
@@ -60,6 +71,7 @@ function Install-Python {
     }
     Say 'Installing Python 3.13 (a minute or two)...'
     & $winget.Source install -e --id Python.Python.3.13 --scope user --accept-source-agreements --accept-package-agreements
+    if ($LASTEXITCODE -ne 0) { throw "winget couldn't install Python (code $LASTEXITCODE). Install it from python.org, then run install.cmd again." }
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 }
 
@@ -106,9 +118,7 @@ function Install-JobFinder {
     Copy-AppFiles -From $source -To $AppDir
 
     $venvPy = Join-Path $AppDir '.venv\Scripts\python.exe'
-    $healthy = $false
-    if (Test-Path -LiteralPath $venvPy) { & $venvPy --version *> $null; $healthy = ($LASTEXITCODE -eq 0) }
-    if (-not $healthy) {
+    if (-not (Test-Venv $venvPy)) {
         Say 'Setting up the app''s own Python...'
         & $python -m venv --clear (Join-Path $AppDir '.venv')
         if ($LASTEXITCODE -ne 0) { throw 'Could not set up the app''s Python folder.' }
