@@ -176,6 +176,9 @@ textarea,select,input{width:100%;font:400 16px/1.5 var(--font);color:var(--ink);
 border:1px solid var(--edge);border-radius:var(--r-sm);padding:10px 12px;min-height:48px;
 transition:border-color var(--m-in) var(--m-ease),box-shadow var(--m-in) var(--m-ease)}
 textarea{min-height:76px;resize:vertical}
+main a:not(.btn):not(.job){color:var(--action);text-decoration:underline;text-underline-offset:3px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+ol.steps{margin:0 0 20px;padding-left:1.4em}ol.steps li{margin-bottom:8px;padding-left:4px}
 textarea:focus,select:focus,input:focus{outline:none;border-color:var(--action);box-shadow:0 0 0 3px color-mix(in srgb,var(--action) 25%,transparent)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .rule{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:12px;align-items:end;padding:16px 0 0;border-top:1px solid var(--line)}
@@ -727,18 +730,32 @@ def setup_done():
 
 
 def setup_status():
-    """One line per setup item for the Settings page (Task 7 adds the daily run)."""
+    """The setup items as lines for the Settings page: key, facts, daily run."""
     key = "set" if os.environ.get("GEMINI_API_KEY") else "not set"
     facts = "saved" if letters.FACTS.exists() else "not written yet"
-    return f"<p class=muted>Gemini key: {key}. Facts file: {facts}.</p>"
+    try:
+        task = winsetup.find_daily_task(jf.HERE)
+        daily = (f"{html.escape(task['name'])} at {html.escape(task['time'])}" if task
+                 else "Not set up. <a href='/setup/4'>Set it up</a>")
+    except winsetup.TaskError:
+        daily = "Couldn't check. <a href='/setup/4'>Open the daily run step</a>"
+    return (f"<p class=muted>Gemini key: {key}. Facts file: {facts}.</p><p class=muted>Daily run: {daily}.</p>"
+            "<details><summary>Optional extras</summary>"
+            "<p><b>Use it from your phone.</b> Set a passphrase: open PowerShell and run <span class=mono>setx "
+            "DASHBOARD_KEY \"your-long-passphrase\"</span> (no spaces or &amp; # ? + in it), then stop and restart the "
+            "dashboard. Open the phone address shown below once with <span class=mono>?key=your-long-passphrase"
+            "</span> on the end. If the phone can't reach it, install Tailscale (tailscale.com) on both the PC and "
+            "the phone and sign in to the same account on each.</p>"
+            "<p><b>Letters from Claude.</b> If you pay for Claude and have Claude Code installed and signed in, pick "
+            "Sonnet, Haiku or Opus in the model list. It uses your Claude plan, not an API key.</p></details>")
 
 
-def wizard_page(n, body):
+def wizard_page(n, body, refresh=0):
     """The frame every step shares: the five steps as a row you can jump around in, then the step itself."""
     steps = "".join(btn(f"{i}. {t}", f"/setup/{i}", extra=" aria-current=step" if i == n else "")
                     for i, t in enumerate(STEP_TITLES, 1))
     return page(f"Setup: {STEP_TITLES[n - 1]}", f"<div class='row scroll'><nav class=seg aria-label='Setup steps'>{steps}"
-                f"</nav></div><h1>{STEP_TITLES[n - 1]}</h1>{body}",
+                f"</nav></div><h1>{STEP_TITLES[n - 1]}</h1>{body}", refresh=refresh,
                 actions=btn("Skip setup", "/") if setup_done() else "")
 
 
@@ -756,6 +773,9 @@ def field(label, name, value="", hint="", kind="text"):
 
 def search_answers():
     """Today's settings as step 1's answers, so reopening the wizard shows what you chose."""
+    if not setup_done():  # a friend's first run: nothing of the author's carried over
+        return {"titles": "", "salary_min": "100k", "state": "", "relocate": False, "places": "", "industry": "",
+                "skills": "", "gaps": "", "pronoun": "they"}
     c, home = jf.CFG, jf.CFG.get("col", {}).get("home_name", "UT")
     places = c.get("preferred_places", [])
     relocate = bool(places) and places != [f", {home.lower()}"]
@@ -772,6 +792,10 @@ def step_search():
         f = request.form
         a = {k: f.get(k, "") for k in ("titles", "salary_min", "state", "places", "industry", "skills", "gaps", "pronoun")}
         a["relocate"] = f.get("relocate") == "yes"
+        problem = ("Add at least one job title." if not setup.words(a["titles"]) else
+                   "Choose the state you live in." if a["state"].upper() not in setup.CFG["col"]["states"] else "")
+        if problem:
+            return wizard_page(1, f"<div class=flag>{problem}</div>" + search_form(a))
         try:
             mine = setup.build_config(a, setup.CFG)
         except ValueError:
@@ -790,7 +814,8 @@ def search_form(a):
             "you can change them later in Settings.</p><div class=card>"
             + field("Job titles you want", "titles", a["titles"], "comma-separated")
             + "<div class=grid2>" + field("Lowest yearly pay you'd take", "salary_min", a["salary_min"], "like 95k")
-            + f"<label class=field><span>State you live in</span>{select('state', states, a['state'].upper(), {})}</label></div>"
+            + f"<label class=field><span>State you live in</span>"
+            + select("state", ["", *states], a["state"].upper(), {"": "Choose your state"}) + "</label></div>"
             + f"<div class=grid2><label class=field><span>Willing to move for the right job?</span>"
             + select("relocate", ["no", "yes"], "yes" if a["relocate"] else "no", {"no": "No", "yes": "Yes"})
             + "</label>" + field("If yes, where would you most like to go?", "places", a["places"], "blank = anywhere")
@@ -925,9 +950,49 @@ def step_daily():
                           f"{btn('Skip', '/setup/5')}{btn('Back', '/setup/3')}</div></form>")
 
 
-def step_placeholder(n):
-    return wizard_page(n, f"<form method=post action='/setup/{n + 1 if n < 5 else 5}'><div class=card>"
-                          f"<p>Coming soon.</p></div>{nav_row(n)}</form>")
+def start_search():
+    """Run job_finder.py like the daily task does, keeping its output lines for the progress page."""
+    if "__search__" in RUNS and not RUNS["__search__"]["done"]:
+        return
+    run = RUNS["__search__"] = {"start": dt.datetime.now(), "label": "First search", "lines": [], "done": False,
+                                "error": None}
+
+    def work():
+        try:
+            proc = subprocess.Popen([sys.executable, "-u", "-X", "utf8", str(Path(jf.__file__))], cwd=jf.HERE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                    errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            for line in proc.stdout:
+                if line.strip():
+                    run["lines"] = (run["lines"] + [line.rstrip()])[-200:]
+            if proc.wait():
+                run["error"] = "stopped"
+        except OSError as e:
+            run["error"] = str(e)
+        run["done"] = True
+    threading.Thread(target=work, daemon=True).start()
+
+
+def step_first():
+    if request.method == "POST":
+        start_search()
+        return redirect("/setup/5")
+    run = RUNS.get("__search__")
+    if not run:
+        return wizard_page(5, "<form method=post><div class=card><p>Everything's ready. The first search checks every "
+                              "job board and scores what it finds. It takes a few minutes; you can watch it here.</p></div>"
+                              "<div class='row stack'><button class='btn btn--primary'>Find my first jobs</button>"
+                              f"{btn('Back', '/setup/4')}</div></form>")
+    log = "".join(f"<div>{html.escape(l)}</div>" for l in run["lines"][-12 if not run["done"] else -5:])
+    log = f"<div class='card mono small'>{log or 'Starting…'}</div>"
+    if not run["done"]:
+        return wizard_page(5, f"<p>Searching… this page updates by itself.</p>{log}", refresh=3)
+    if run["error"]:
+        return wizard_page(5, f"<div class=flag>The search stopped early. Press Try again.</div>{log}"
+                              "<form method=post class='row stack'><button class='btn btn--primary'>Try again</button>"
+                              f"{btn('Back', '/setup/4')}</form>")
+    return wizard_page(5, f"<div class=ok>Done. Your jobs are ready.</div>{log}"
+                          f"<div class='row stack'>{btn('See my jobs', '/', 'primary')}</div>")
 
 
 @app.route("/setup")
@@ -943,9 +1008,7 @@ def setup_wizard(n=1):
         return step_facts()
     if n == 4:
         return step_daily()
-    if request.method == "POST":
-        return redirect(f"/setup/{min(n + 1, 5)}")
-    return step_placeholder(n)
+    return step_first()
 
 
 @app.route("/resume/<int:i>")

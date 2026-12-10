@@ -91,6 +91,18 @@ def test_search_step_saves_and_moves_on():
         assert c.get("/", **KW).status_code == 200  # set up: no more redirect
 
 
+def test_fresh_search_form_starts_blank_and_checks_answers():
+    import pathlib, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        c = fresh_app(d)
+        page = c.get("/setup/1", **KW).get_data(as_text=True)
+        assert "name=titles type=text value=''" in page and "Choose your state" in page
+        page = c.post("/setup/1", data={**answers(), "titles": " ", "relocate": "no"}, **KW).get_data(as_text=True)
+        assert "at least one job title" in page and not (pathlib.Path(d) / "my_config.json").exists()
+        page = c.post("/setup/1", data={**answers(), "state": "", "relocate": "no"}, **KW).get_data(as_text=True)
+        assert "Choose the state" in page and not (pathlib.Path(d) / "my_config.json").exists()
+
+
 def test_settings_links_to_setup():
     import tempfile
     with tempfile.TemporaryDirectory() as d:
@@ -242,6 +254,65 @@ def test_daily_step_reuses_existing_task():
             assert "make the task" in page and "Task Scheduler" in page and "/setup/5" in page
     finally:
         dashboard.winsetup.find_daily_task, dashboard.winsetup.create_daily_task, dashboard.winsetup.set_task_time = real
+
+
+class FakeProc:
+    def __init__(self, lines, code):
+        self.stdout, self.code = iter(lines), code
+
+    def wait(self):
+        return self.code
+
+
+def run_first_search(c, lines, code):
+    import subprocess, time
+    import dashboard
+    real = subprocess.Popen
+    dashboard.subprocess.Popen = lambda *a, **kw: FakeProc(lines, code)
+    try:
+        dashboard.RUNS.pop("__search__", None)
+        r = c.post("/setup/5", **KW)
+        assert r.location.endswith("/setup/5")
+        for _ in range(50):
+            if dashboard.RUNS["__search__"]["done"]:
+                break
+            time.sleep(0.05)
+        return c.get("/setup/5", **KW).get_data(as_text=True)
+    finally:
+        dashboard.subprocess.Popen = real
+
+
+def test_first_search_shows_progress_and_result():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        c = fresh_app(d)
+        page = run_first_search(c, ["Searching Remotive\n", "84 new jobs\n"], 0)
+        assert "Searching Remotive" in page and "84 new jobs" in page and "See my jobs" in page
+        page = run_first_search(c, ["boom\n"], 1)
+        assert "The search stopped early" in page and "boom" in page and "Try again" in page
+
+
+def test_settings_shows_setup_status():
+    import os, tempfile
+    import dashboard
+    real, had = dashboard.winsetup.find_daily_task, os.environ.pop("GEMINI_API_KEY", None)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            c = fresh_app(d)
+            dashboard.winsetup.find_daily_task = lambda app_dir: None
+            page = c.get("/settings", **KW).get_data(as_text=True)
+            assert "Gemini key: not set" in page and "Not set up" in page and "/setup/4" in page
+            assert "Optional extras" in page and "Tailscale" in page
+            dashboard.winsetup.find_daily_task = lambda app_dir: {"name": "Job finder daily", "path": "\\",
+                                                                   "next_run": "x", "time": "07:00"}
+            os.environ["GEMINI_API_KEY"] = "k"
+            page = c.get("/settings", **KW).get_data(as_text=True)
+            assert "Gemini key: set" in page and "Job finder daily" in page
+    finally:
+        dashboard.winsetup.find_daily_task = real
+        os.environ.pop("GEMINI_API_KEY", None)
+        if had:
+            os.environ["GEMINI_API_KEY"] = had
 
 
 if __name__ == "__main__":
