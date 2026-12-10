@@ -27,6 +27,34 @@ def test_triage_cache_key_unchanged_for_author():
     assert letters.for_reader(triage.RULES) == triage.RULES
 
 
+def answers(**kw):
+    a = {"titles": "Automation Engineer, SRE", "salary_min": "115k", "state": "ut", "relocate": False, "places": "",
+         "industry": "", "skills": "python, sql", "gaps": "", "pronoun": "they"}
+    a.update(kw)
+    return a
+
+
+def test_build_config():
+    import json, pathlib, setup
+    cfg = json.loads((pathlib.Path(__file__).parent / "config.json").read_text(encoding="utf-8"))
+    mine = setup.build_config(answers(), cfg)
+    assert mine["searches"] == ["automation engineer", "sre"] and mine["salary_min"] == 115000
+    assert mine["preferred_places"] == [", ut"] and mine["pronoun"] == "they"
+    moved = setup.build_config(answers(relocate=True, places="Florida, Tampa"), cfg)
+    assert moved["preferred_places"] == ["florida", "tampa"]
+
+
+def test_save_config_merges():
+    import json, pathlib, setup, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        p = pathlib.Path(d) / "my_config.json"
+        p.write_text(json.dumps({"auto_rules": [1], "followup_pitch": "x", "salary_min": 1}), encoding="utf-8")
+        setup.save_config({"salary_min": 115000}, p)
+        assert json.loads(p.read_text(encoding="utf-8")) == {"auto_rules": [1], "followup_pitch": "x", "salary_min": 115000}
+        setup.save_config({"a": 1}, pathlib.Path(d) / "new.json")  # no file yet
+        assert json.loads((pathlib.Path(d) / "new.json").read_text(encoding="utf-8")) == {"a": 1}
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
