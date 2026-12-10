@@ -401,6 +401,14 @@ def ago(day):
     return "Today" if n <= 0 else "Yesterday" if n == 1 else f"{n}d ago"
 
 
+def latest_followup(kit_text, kind):
+    """The newest saved follow-up of one kind ("email"/"linkedin") in a kit: (when, text, flags text) or None.
+    New sections go just above '## Posting', so the last match is the newest."""
+    found = re.findall(rf"^## Follow-up {kind} \(([^)]*)\)\n\n(.*?)\n\n### Fact-check flags\n\n(.*?)\n\n",
+                       kit_text, re.M | re.S)
+    return found[-1] if found else None
+
+
 def latest_letter(kit_text):
     """The newest Gemini '## Cover letter' section in a kit: (when, letter, flags text, Word file path).
     New sections go just above '## Posting', so the last one in the file is the newest."""
@@ -491,33 +499,51 @@ def job(job_id):
     msg_html = f"<div class=ok>{html.escape(request.args['msg'])}</div>" if request.args.get("msg") else ""
     notes_html = f"<p class='muted small'>Notes: {html.escape(row['notes'])}</p>" if row["notes"] else ""
     letters.refresh_usage()  # so the usage line below isn't days old
+    picker = (f"<div class=grid2><label class=field><span>Model</span>"
+              f"{select('model', letters.MODELS, jf.CFG.get('letter_model', 'gemini'), MODEL_LABELS)}</label>"
+              f"<label class=field><span>Effort</span>"
+              f"{select('effort', ['', *letters.EFFORTS], jf.CFG.get('letter_effort', ''), EFFORT_LABELS)}</label></div>"
+              f"<p class='muted small'>{html.escape(letters.usage_line())}</p>")
+    progress = ""
     if run:  # still writing: a status box instead of the form, and the page refreshes itself every 3 s
         secs = int((dt.datetime.now() - run["start"]).total_seconds())
         lines = "".join(f"<li>{html.escape(l)}</li>" for l in run["lines"]) or "<li>Starting...</li>"
-        write_card = (f"<div class=card><h2>Writing your cover letter... <span class=mono>{secs // 60}:{secs % 60:02d}"
-                      f"</span></h2><progress></progress><ul class=steps>{lines}</ul>"
-                      f"<p class='muted small'>Claude: under a minute. Gemini: 1 to 3 minutes. This page updates by "
-                      f"itself; you can leave and come back.</p></div>")
+        progress = (f"<div class=card><h2>Writing your {run['label']}... <span class=mono>{secs // 60}:{secs % 60:02d}"
+                    f"</span></h2><progress></progress><ul class=steps>{lines}</ul>"
+                    f"<p class='muted small'>Claude: under a minute. Gemini: 1 to 3 minutes. This page updates by "
+                    f"itself; you can leave and come back.</p></div>")
+    if run and run["label"] == "cover letter":
+        write_card = progress
     else:
-        picker = (f"<label class=field><span>Model</span>"
-                  f"{select('model', letters.MODELS, jf.CFG.get('letter_model', 'gemini'), MODEL_LABELS)}</label>"
-                  f"<label class=field><span>Effort</span>"
-                  f"{select('effort', ['', *letters.EFFORTS], jf.CFG.get('letter_effort', ''), EFFORT_LABELS)}</label>")
         write_card = (f"<div class=card><h2>Cover letter</h2><form method=post action='{url_for('generate', job_id=job_id)}'>"
-                      f"{fields}<div class=grid2>{picker}</div>"
-                      f"<p class='muted small'>{html.escape(letters.usage_line())}</p>"
+                      f"{fields}{picker}"
                       f"<div class='row stack'><button class='btn btn--primary'>Write cover letter</button>"
                       f"{btn('Letter settings', '/settings')}</div></form></div>")
     follow_html = ""
     if row["status"] == "applied":  # the job here is the follow-up, not a letter
         head = ("Time to follow up" if due(row) else "Follow-up") + f" <span class='muted small'>· {touched(row)}</span>"
-        follow_html = (f"<div class=card><h2>{head}</h2><p class='muted small'>Fill in the name, then send it by email "
-                       f"or as a LinkedIn message to their recruiter.</p>"
-                       f"<label class=field><span>Draft</span><textarea id=followup rows=12>"
-                       f"{html.escape(followup_text(row))}</textarea></label>"
-                       f"<form method=post action='{url_for('followed', job_id=job_id)}' class='row stack' style='margin:0'>"
-                       f"<button class='btn btn--secondary' type=button onclick=\"copyText(this,'followup')\">Copy draft</button>"
-                       f"<button class='btn btn--primary'>I sent it</button></form></div>")
+        drafts = ""
+        for kind, label in (("email", "Email"), ("linkedin", "LinkedIn note")):
+            saved = latest_followup(text, kind)
+            if not saved and kind == "linkedin":
+                continue
+            when, body, flags = saved or ("template, no model", followup_text(row), "")
+            flag_lines = [l[2:] for l in flags.splitlines() if l.startswith("- ") and l != "- none"]
+            size = f" · {len(body)} of {letters.LINKEDIN_LIMIT} characters" if kind == "linkedin" else ""
+            drafts += (f"<label class=field><span>{label} ({html.escape(when)}){size}</span>"
+                       f"<textarea id=fu-{kind} rows={4 if kind == 'linkedin' else 12}>{html.escape(body)}</textarea></label>"
+                       + "".join(f"<div class=flag>{html.escape(l)}</div>" for l in flag_lines)
+                       + f"<div class=row><button class='btn btn--secondary btn--sm' type=button "
+                       f"onclick=\"copyText(this,'fu-{kind}')\">Copy {'note' if kind == 'linkedin' else 'email'}</button></div>")
+        writer = ("" if run else
+                  f"<form method=post action='{url_for('write_followup', job_id=job_id)}'>{picker}"
+                  f"<div class='row stack'><button class='btn btn--secondary' name=kind value=email>Write email</button>"
+                  f"<button class='btn btn--secondary' name=kind value=linkedin>Write LinkedIn note</button></div></form>")
+        follow_html = (progress if run and run["label"] != "cover letter" else "") + (
+            f"<div class=card><h2>{head}</h2><p class='muted small'>Fill in the name, then send the email, or the "
+            f"LinkedIn note as a connection request to their recruiter.</p>{drafts}{writer}"
+            f"<form method=post action='{url_for('followed', job_id=job_id)}' class='row stack' style='margin:0'>"
+            f"<button class='btn btn--primary'>I sent it</button></form></div>")
     pay = f"${int(row['pay_max']):,}" if row["pay_max"].isdigit() else "pay not listed"
     t = fits().get(job_id)
     fit_html = (f"<div class=card><p class=label>LLM fit</p><p style='margin:0'><span class=mono>{t['fit']}/100</span> · "
@@ -543,25 +569,21 @@ def job(job_id):
                 refresh=3 if run else 0, actions=btn("← All jobs", "/"))
 
 
-RUNS = {}  # job_id -> {"start", "lines", "done", "error"}: letters being written in the background
+RUNS = {}  # job_id -> {"start", "label", "lines", "done", "error"}: drafts being written in the background
 
 
-@app.post("/job/<job_id>/generate")
-def generate(job_id):
-    """Start writing in a background thread and go straight back to the job page, which shows progress."""
-    find_row(job_id)
-    if not (letters.KITS / f"{job_id}.md").exists():
-        return redirect(url_for("job", job_id=job_id, error="No kit for this job, so there's no posting to write from."))
+def start_run(job_id, label, task):
+    """Run task(say, model, effort) in a background thread with the model/effort picked in the form, and go
+    straight back to the job page, which shows progress. One run per job at a time."""
     if job_id in RUNS and not RUNS[job_id]["done"]:
         return redirect(url_for("job", job_id=job_id))  # already writing (double tap)
-    letters.save_notes(job_id, {k: request.form.get(str(i), "") for i, k in enumerate(letters.INPUT_KEYS)})
     model = request.form.get("model") if request.form.get("model") in letters.MODELS else None
     effort = request.form.get("effort") if request.form.get("effort") in letters.EFFORTS else ""
-    run = RUNS[job_id] = {"start": dt.datetime.now(), "lines": [], "done": False, "error": None}
+    run = RUNS[job_id] = {"start": dt.datetime.now(), "label": label, "lines": [], "done": False, "error": None}
 
     def work():
         try:
-            letters.write_letter(job_id, say=run["lines"].append, model=model, effort=effort)
+            task(say=run["lines"].append, model=model, effort=effort)
         except (RuntimeError, SystemExit) as e:
             run["error"] = str(e)
         except Exception as e:  # anything unexpected still ends the run, so the page stops spinning
@@ -569,6 +591,30 @@ def generate(job_id):
         run["done"] = True
     threading.Thread(target=work, daemon=True).start()
     return redirect(url_for("job", job_id=job_id))
+
+
+@app.post("/job/<job_id>/generate")
+def generate(job_id):
+    find_row(job_id)
+    if not (letters.KITS / f"{job_id}.md").exists():
+        return redirect(url_for("job", job_id=job_id, error="No kit for this job, so there's no posting to write from."))
+    if not (job_id in RUNS and not RUNS[job_id]["done"]):
+        letters.save_notes(job_id, {k: request.form.get(str(i), "") for i, k in enumerate(letters.INPUT_KEYS)})
+    return start_run(job_id, "cover letter", lambda **kw: letters.write_letter(job_id, **kw))
+
+
+@app.post("/job/<job_id>/followup")
+def write_followup(job_id):
+    """Write a follow-up email or LinkedIn note with the same model choice as letters."""
+    row = find_row(job_id)
+    kind = request.form.get("kind")
+    if kind not in letters.FOLLOWUP_RULES:
+        abort(400)
+    applied = [a or b for a, b in APPLIED_RE.findall(row["notes"])]
+    sent = [a or b for a, b in SENT_RE.findall(row["notes"])]
+    return start_run(job_id, "LinkedIn note" if kind == "linkedin" else "follow-up email",
+                     lambda **kw: letters.write_followup(job_id, kind, min(applied, default=""),
+                                                         max(sent, default=""), **kw))
 
 
 @app.route("/job/<job_id>/download")
