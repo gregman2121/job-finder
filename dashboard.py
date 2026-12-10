@@ -28,6 +28,7 @@ from flask import Flask, abort, make_response, redirect, request, send_file, url
 
 import job_finder as jf
 import letters
+import setup
 import triage
 
 app = Flask(__name__)
@@ -288,6 +289,8 @@ LIST_KEYS = ("status", "days", "sort", "dir")  # the job list's filter and sort,
 
 @app.route("/")
 def index():
+    if not setup_done():  # a brand-new install: the wizard first
+        return redirect("/setup/1")
     # Plain "/" (back from a job, the brand link) returns to the last filter and sort you picked
     if not request.args and request.cookies.get("list"):
         saved = urllib.parse.parse_qs(request.cookies["list"])
@@ -684,8 +687,10 @@ def settings():
         for i, r in enumerate(rows))
     note = (f"<div class={'ok' if msg == 'Saved.' else 'flag'}>{html.escape(msg)}</div>" if msg else "")
     phone = "".join(f"<p class=muted>Phone address: <span class=mono>http://{ip}:{PORT}</span></p>" for ip in phone_ips())
-    body = (f"<h1>Letter settings</h1>{note}"
-            f"<p class=muted>{html.escape(letters.usage_line())}</p>"
+    body = (f"<h1>Settings</h1>{note}"
+            f"<div class=card><h2>Setup</h2>{setup_status()}<div class='row stack' style='margin:0'>"
+            f"{btn('Run setup again', '/setup/1')}</div></div>"
+            f"<h2 style='margin-top:32px'>Letters</h2><p class=muted>{html.escape(letters.usage_line())}</p>"
             f"<form method=post><div class=card><h2>Default for new letters</h2><div class=grid2>"
             f"<label class=field><span>Model</span>"
             f"{select('default_model', letters.MODELS, jf.CFG.get('letter_model', 'gemini'), MODEL_LABELS)}</label>"
@@ -705,7 +710,111 @@ def settings():
             f"<p class='muted small'>Stopping it also disconnects Tailscale, so your phone loses access until the "
             f"desktop shortcut starts it again.</p><form method=post action='/quit' class='row stack' style='margin:0'>"
             f"<button class='btn btn--secondary'>Stop dashboard</button></form></div>")
-    return page("Letter settings", body, actions=btn("← All jobs", "/"))
+    return page("Settings", body, actions=btn("← All jobs", "/"))
+
+
+# ---- Setup wizard: a friend's first run, five steps, each saves as it goes and can be reopened ----
+
+SETUP_STEPS = ["search", "key", "facts", "daily", "first"]
+STEP_TITLES = ["Your search", "Gemini key", "Your facts", "Daily run", "First search"]
+
+
+def setup_done():
+    """A new install has no my_config.json until step 1 is saved; until then '/' sends you to the wizard."""
+    return (jf.HERE / "my_config.json").exists()
+
+
+def setup_status():
+    """One line per setup item for the Settings page (Task 7 adds the daily run)."""
+    key = "set" if os.environ.get("GEMINI_API_KEY") else "not set"
+    facts = "saved" if letters.FACTS.exists() else "not written yet"
+    return f"<p class=muted>Gemini key: {key}. Facts file: {facts}.</p>"
+
+
+def wizard_page(n, body):
+    """The frame every step shares: the five steps as a row you can jump around in, then the step itself."""
+    steps = "".join(btn(f"{i}. {t}", f"/setup/{i}", extra=" aria-current=step" if i == n else "")
+                    for i, t in enumerate(STEP_TITLES, 1))
+    return page(f"Setup: {STEP_TITLES[n - 1]}", f"<div class='row scroll'><nav class=seg aria-label='Setup steps'>{steps}"
+                f"</nav></div><h1>{STEP_TITLES[n - 1]}</h1>{body}",
+                actions=btn("Skip setup", "/") if setup_done() else "")
+
+
+def nav_row(n, next_label="Next"):
+    """Back link and the step's submit button."""
+    back = btn("Back", f"/setup/{n - 1}") if n > 1 else ""
+    return f"<div class='row stack'><button class='btn btn--primary'>{next_label}</button>{back}</div>"
+
+
+def field(label, name, value="", hint="", kind="text"):
+    tip = f" <span class=muted>({html.escape(hint)})</span>" if hint else ""
+    return (f"<label class=field><span>{html.escape(label)}{tip}</span>"
+            f"<input name={name} type={kind} value='{html.escape(str(value), quote=True)}'></label>")
+
+
+def search_answers():
+    """Today's settings as step 1's answers, so reopening the wizard shows what you chose."""
+    c, home = jf.CFG, jf.CFG.get("col", {}).get("home_name", "UT")
+    places = c.get("preferred_places", [])
+    relocate = bool(places) and places != [f", {home.lower()}"]
+    industry = c["packs"][0] if c.get("packs") else ", ".join(c.get("dream_terms", []))
+    return {"titles": ", ".join(c.get("searches", [])) or "automation engineer, devops engineer",
+            "salary_min": str(c.get("salary_min", 100000)), "state": home, "relocate": relocate,
+            "places": ", ".join(places) if relocate else "", "industry": industry,
+            "skills": ", ".join(c.get("skills", [])), "gaps": ", ".join(c.get("gaps", [])),
+            "pronoun": c.get("pronoun", "he")}
+
+
+def step_search():
+    if request.method == "POST":
+        f = request.form
+        a = {k: f.get(k, "") for k in ("titles", "salary_min", "state", "places", "industry", "skills", "gaps", "pronoun")}
+        a["relocate"] = f.get("relocate") == "yes"
+        try:
+            mine = setup.build_config(a, setup.CFG)
+        except ValueError:
+            return wizard_page(1, "<div class=flag>The minimum pay should be a number, like 95000 or 95k.</div>"
+                               + search_form(a))
+        setup.save_config(mine, jf.HERE / "my_config.json")
+        jf.layer(jf.CFG, mine)  # the running dashboard uses the new answers right away
+        return redirect("/setup/2")
+    return wizard_page(1, search_form(search_answers()))
+
+
+def search_form(a):
+    states = sorted(setup.CFG["col"]["states"])
+    packs = ", ".join(setup.PACKS) or "none"
+    return ("<form method=post><p class=muted>What you're looking for. Each answer changes how jobs are scored; "
+            "you can change them later in Settings.</p><div class=card>"
+            + field("Job titles you want", "titles", a["titles"], "comma-separated")
+            + "<div class=grid2>" + field("Lowest yearly pay you'd take", "salary_min", a["salary_min"], "like 95k")
+            + f"<label class=field><span>State you live in</span>{select('state', states, a['state'].upper(), {})}</label></div>"
+            + f"<div class=grid2><label class=field><span>Willing to move for the right job?</span>"
+            + select("relocate", ["no", "yes"], "yes" if a["relocate"] else "no", {"no": "No", "yes": "Yes"})
+            + "</label>" + field("If yes, where would you most like to go?", "places", a["places"], "blank = anywhere")
+            + "</div>" + field("Dream industry", "industry", a["industry"], f"optional; built-in: {packs}")
+            + field("Your main skills and tools", "skills", a["skills"], "comma-separated")
+            + field("Tools you don't know, that should lower a job's score", "gaps", a["gaps"], "optional")
+            + "<label class=field><span>How should the AI refer to you when it reads jobs for you?</span>"
+            + select("pronoun", setup.PRONOUNS, a.get("pronoun", "he"), {"he": "He", "she": "She", "they": "They"})
+            + "</label></div>" + nav_row(1, "Save and continue") + "</form>")
+
+
+def step_placeholder(n):
+    return wizard_page(n, f"<form method=post action='/setup/{n + 1 if n < 5 else 5}'><div class=card>"
+                          f"<p>Coming soon.</p></div>{nav_row(n)}</form>")
+
+
+@app.route("/setup")
+@app.route("/setup/<int:n>", methods=["GET", "POST"])
+def setup_wizard(n=1):
+    if not 1 <= n <= len(SETUP_STEPS):
+        abort(404)
+    if n == 1:
+        return step_search()
+    if request.method == "POST":
+        return redirect(f"/setup/{min(n + 1, 5)}")
+    return step_placeholder(n)
 
 
 @app.route("/resume/<int:i>")

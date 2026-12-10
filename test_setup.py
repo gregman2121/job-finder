@@ -55,6 +55,49 @@ def test_save_config_merges():
         assert json.loads((pathlib.Path(d) / "new.json").read_text(encoding="utf-8")) == {"a": 1}
 
 
+KW = {"base_url": "http://127.0.0.1:5000", "environ_base": {"REMOTE_ADDR": "127.0.0.1"}}
+
+
+def fresh_app(d):
+    """Point the app at an empty temp folder (a friend's brand-new install) and return a test client."""
+    import pathlib
+    import dashboard
+    d = pathlib.Path(d)
+    dashboard.jf.HERE, dashboard.jf.TRACKER = d, d / "tracker.csv"
+    dashboard.letters.KITS, dashboard.letters.FACTS = d / "kits", d / "my_facts.md"
+    dashboard.triage.CACHE = d / "triage.json"
+    return dashboard.app.test_client()
+
+
+def test_empty_install_goes_to_setup():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        c = fresh_app(d)
+        r = c.get("/", **KW)
+        assert r.status_code == 302 and r.location.endswith("/setup/1"), (r.status_code, r.location)
+        for n in range(1, 6):
+            assert c.get(f"/setup/{n}", **KW).status_code == 200, n
+        assert c.get("/settings", **KW).status_code == 200
+
+
+def test_search_step_saves_and_moves_on():
+    import json, pathlib, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        c = fresh_app(d)
+        r = c.post("/setup/1", data={**answers(), "relocate": "no"}, **KW)
+        assert r.status_code == 302 and r.location.endswith("/setup/2")
+        mine = json.loads((pathlib.Path(d) / "my_config.json").read_text(encoding="utf-8"))
+        assert mine["pronoun"] == "they" and mine["salary_min"] == 115000
+        assert c.get("/", **KW).status_code == 200  # set up: no more redirect
+
+
+def test_settings_links_to_setup():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        c = fresh_app(d)
+        assert "/setup/1" in c.get("/settings", **KW).get_data(as_text=True)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

@@ -30,6 +30,8 @@ def test_write_tracker_is_safe():
 def test_dashboard_before_first_run():
     with tempfile.TemporaryDirectory() as d:
         jf.TRACKER = Path(d) / "tracker.csv"  # doesn't exist yet
+        jf.HERE = Path(d)
+        (Path(d) / "my_config.json").write_text("{}", encoding="utf-8")  # setup done, first search not run yet
         c = dashboard.app.test_client()
         r = c.get("/", base_url="http://127.0.0.1:5000", environ_base={"REMOTE_ADDR": "127.0.0.1"})
         assert r.status_code == 200 and "Nothing here yet" in r.get_data(as_text=True)
@@ -44,6 +46,7 @@ def test_dashboard_shows_fit():
                               "a1,2099-01-01,70,Fit Job,Acme,Remote,,https://a.b,new,\n"
                               "b2,2099-01-01,90,Unscored Job,Beta,Remote,,https://a.b,new,\n", encoding="utf-8-sig")
         jf.HERE = Path(d)  # the job page makes a kit; keep it out of the real kits/ folder
+        (Path(d) / "my_config.json").write_text("{}", encoding="utf-8")  # setup done
         dashboard.letters.KITS = Path(d) / "kits"
         triage.CACHE = Path(d) / "triage.json"
         triage.CACHE.write_text(json.dumps({"a1:old": {"fit": 10, "reason": "old", "model": "m"},
@@ -75,6 +78,7 @@ def test_status_reason_goes_to_notes():
     with tempfile.TemporaryDirectory() as d:
         jf.TRACKER = Path(d) / "tracker.csv"
         jf.HERE = Path(d)
+        (Path(d) / "my_config.json").write_text("{}", encoding="utf-8")  # setup done
         dashboard.letters.KITS = Path(d) / "kits"
         jf.TRACKER.write_text("id,found,score,title,company,location,pay_max,url,status,notes\n"
                               "a1,2099-01-01,70,Eng,Acme,Remote,,https://a.b,new,old note\n"
