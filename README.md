@@ -53,18 +53,32 @@ Core pipeline is pure Python standard library: no installs, no API keys, no acco
   tab with a fact-checked email or a LinkedIn note held to the 300-character limit, using the same model choice as letters.
 - **Phone-ready dashboard:** a key-protected local web app you can reach over your home network or Tailscale, with
   live progress while a letter is written.
-- **Tested in CI:** tracker writes, triage, and the follow-up flow run on every push (GitHub Actions, Windows).
+- **Tested in CI:** tracker writes, triage, the follow-up flow, the setup wizard and the installer's
+  keep-your-data copy run on every push (GitHub Actions, Windows).
 
 ![Follow-up card with demo data](assets/followup-demo.png)
 <sub>Follow-up card, made-up demo job.</sub>
 - **Private by default:** your answers, tracker, reports and letters are all git-ignored and never leave your machine.
 
-## Quick start
+## Install on Windows
+
+1. Download `install.cmd` from the [latest release](https://github.com/gregman2121/job-finder/releases/latest).
+2. Double-click it. Windows shows a blue "Windows protected your PC" box because the file isn't signed:
+   click **More info**, then **Run anyway**.
+3. Wait a minute or two. It installs Python if you don't have it, puts the app in
+   `%LOCALAPPDATA%\JobFinder`, adds a **Job finder** shortcut to your Desktop and Start menu, and opens the
+   setup page in your browser.
+
+The setup page walks you through five steps: what you're looking for, a free Gemini key (with click-by-click
+instructions), your facts for cover letters (it can draft them from your resume), a daily automatic run, and
+your first search. Run `install.cmd` again any time to update; your jobs, settings and letters are kept.
+
+## Quick start (developers)
 
 ```bash
 git clone <this repo>
 cd job-finder
-python setup.py        # 7 questions: titles, pay floor, home state, relocation, industry, skills, gaps
+python setup.py        # 8 questions: titles, pay floor, home state, relocation, industry, skills, gaps, pronoun
 python job_finder.py   # about 3-4 minutes -> reports/<date>.md and tracker.csv
 ```
 
