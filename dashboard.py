@@ -30,6 +30,7 @@ import job_finder as jf
 import letters
 import setup
 import triage
+import winsetup
 
 app = Flask(__name__)
 # Windows' MIME table may not know .docx; without this Flask sends application/octet-stream and Android saves ".bin"
@@ -800,6 +801,47 @@ def search_form(a):
             + "</label></div>" + nav_row(1, "Save and continue") + "</form>")
 
 
+def step_key():
+    note = ""
+    if request.method == "POST":
+        if request.form.get("action") == "skip":
+            return redirect("/setup/3")
+        key = request.form.get("key", "").strip().strip("'\"").strip()
+        works, msg = letters.test_key(key)
+        if works:
+            try:
+                winsetup.set_user_env("GEMINI_API_KEY", key)
+            except OSError:
+                return wizard_page(2, "<div class=flag>The key works, but Windows wouldn't save it. Set a user "
+                                      "environment variable named GEMINI_API_KEY to it yourself, then continue.</div>"
+                                   + key_form())
+            return redirect("/setup/3")
+        note = f"<div class=flag>{html.escape(msg)}</div>"
+    elif os.environ.get("GEMINI_API_KEY"):
+        note = "<div class=ok>A key is already saved. Paste a new one only if you want to replace it.</div>"
+    return wizard_page(2, note + key_form())
+
+
+def key_form():
+    return ("<form method=post><p class=muted>Google's Gemini reads each job and your facts to give it a fit score, "
+            "and writes cover letters and follow-ups. It's free; you only need a Google account.</p>"
+            "<div class=card><ol class=steps>"
+            "<li>Open <a href='https://aistudio.google.com/apikey' target=_blank rel=noopener>aistudio.google.com/apikey</a> "
+            "and sign in with your Google account. If it asks you to accept the terms, accept them.</li>"
+            "<li>Click <b>Create API key</b>. If it asks for a project, pick the one it offers.</li>"
+            "<li>Click the copy button next to the long key that appears (it starts with <span class=mono>AIza</span>).</li>"
+            "<li>Paste it below and press <b>Test and save</b>.</li></ol>"
+            "<label class=field><span>Your Gemini API key</span><input name=key type=password autocomplete=off "
+            "spellcheck=false></label>"
+            "<p class='muted small'>It's saved in your Windows user settings, not in a file. Treat it like a password: "
+            "don't post it or send it to anyone.</p></div>"
+            "<div class='row stack'><button class='btn btn--primary' name=action value=save>Test and save</button>"
+            "<button class='btn btn--secondary' name=action value=skip>Skip for now</button>"
+            f"{btn('Back', '/setup/1')}</div>"
+            "<p class='muted small'>Without a key you still get jobs and scores, but no LLM fit, cover letters or "
+            "follow-up drafts.</p></form>")
+
+
 def step_placeholder(n):
     return wizard_page(n, f"<form method=post action='/setup/{n + 1 if n < 5 else 5}'><div class=card>"
                           f"<p>Coming soon.</p></div>{nav_row(n)}</form>")
@@ -812,6 +854,8 @@ def setup_wizard(n=1):
         abort(404)
     if n == 1:
         return step_search()
+    if n == 2:
+        return step_key()
     if request.method == "POST":
         return redirect(f"/setup/{min(n + 1, 5)}")
     return step_placeholder(n)

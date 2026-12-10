@@ -276,6 +276,25 @@ def gemini(system, prompt, json_out=False, say=lambda msg: None):
     raise RuntimeError("Every Gemini model is busy. Try again in a few minutes.\n" + "\n".join(errors))
 
 
+def test_key(key):
+    """One tiny Gemini call with a pasted key. Returns (works, one sentence for the setup page)."""
+    key = key.strip().strip("'\"").strip()
+    if not key:
+        return False, "Paste the key first."
+    body = {"contents": [{"role": "user", "parts": [{"text": "Reply with the single word OK."}]}]}
+    req = urllib.request.Request(API.format(model=jf.CFG["letter_models"][0]), data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "x-goog-api-key": key})
+    try:
+        with urllib.request.urlopen(req, timeout=30):
+            return True, "Works."
+    except urllib.error.HTTPError as e:
+        if e.code == 429 or e.code >= 500:  # Google knew the key; it's just busy
+            return True, "The key works. Gemini is busy right now, so your first scores may take a little longer."
+        return False, "Google says this key isn't valid. Copy it again from AI Studio and paste the whole thing."
+    except (TimeoutError, urllib.error.URLError, OSError):
+        return False, "Couldn't reach Google. Check your internet connection and try again."
+
+
 def read_kit(job_id):
     """Return (kit text, job title line, notes dict, posting). Makes the kit first if it doesn't exist."""
     path = KITS / f"{job_id}.md"

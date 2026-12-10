@@ -98,6 +98,41 @@ def test_settings_links_to_setup():
         assert "/setup/1" in c.get("/settings", **KW).get_data(as_text=True)
 
 
+def test_key_is_trimmed_and_bad_key_explained():
+    import io, urllib.error, urllib.request
+    seen, real = [], urllib.request.urlopen
+
+    def refuse(req, timeout=0):
+        seen.append(req.get_header("X-goog-api-key"))
+        raise urllib.error.HTTPError(req.full_url, 400, "bad", {}, io.BytesIO(b"API key not valid"))
+    urllib.request.urlopen = refuse
+    try:
+        ok, msg = letters.test_key("  'abc'  ")
+    finally:
+        urllib.request.urlopen = real
+    assert not ok and seen == ["abc"] and "isn't valid" in msg, (ok, seen, msg)
+
+
+def test_key_step_saves_only_a_working_key():
+    import tempfile
+    import dashboard
+    saved, real_test, real_set = [], letters.test_key, dashboard.winsetup.set_user_env
+    dashboard.winsetup.set_user_env = lambda name, value: saved.append((name, value))
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            c = fresh_app(d)
+            letters.test_key = lambda key: (False, "Google says this key isn't valid.")
+            page = c.post("/setup/2", data={"key": "nope", "action": "save"}, **KW).get_data(as_text=True)
+            assert saved == [] and "isn&#x27;t valid" in page, page[-400:]
+            letters.test_key = lambda key: (True, "Works.")
+            r = c.post("/setup/2", data={"key": " abc ", "action": "save"}, **KW)
+            assert saved == [("GEMINI_API_KEY", "abc")] and r.location.endswith("/setup/3")
+            r = c.post("/setup/2", data={"action": "skip"}, **KW)
+            assert r.location.endswith("/setup/3") and len(saved) == 1
+    finally:
+        letters.test_key, dashboard.winsetup.set_user_env = real_test, real_set
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
