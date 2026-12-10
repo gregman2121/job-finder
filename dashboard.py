@@ -212,7 +212,12 @@ def page(title, body, refresh=0, actions=""):
             f"<style>{CSS}</style></head><body><header class=top><div class=wrap>"
             f"<a class=brand href='/'>Job finder</a><div class=row style='margin:0'>{actions}</div></div></header>"
             f"<main><div class=wrap>{body}</div></main>"
-            "<script>addEventListener('pagehide',()=>navigator.sendBeacon('/closed'))</script></body></html>")
+            "<script>addEventListener('pagehide',()=>navigator.sendBeacon('/closed'));"
+            # the phone reaches the dashboard over plain http, where navigator.clipboard is blocked,
+            # so copy through a selected textarea instead
+            "function copyText(b,id){const e=document.getElementById(id),t=document.createElement('textarea');"
+            "t.value=e.value??e.textContent;document.body.appendChild(t);t.select();"
+            "document.execCommand('copy');t.remove();b.textContent='Copied';}</script></body></html>")
 
 
 CLOSE_GRACE = 8  # seconds: a reload, link or form post loads a new page well inside this
@@ -292,7 +297,9 @@ def index():
     show = request.args.get("status", "new")
     days = int(request.args.get("days", 14))
     since = (dt.date.today() - dt.timedelta(days=days)).isoformat()
-    rows = [r for r in read_tracker() if (show == "all" or r["status"] == show) and r["found"] >= since]
+    every = read_tracker()
+    waiting = [r for r in every if due(r)]
+    rows = [r for r in every if (show == "all" or r["status"] == show) and r["found"] >= since]
     llm = fits()
     for r in rows:
         if r["id"] in llm:
@@ -303,10 +310,13 @@ def index():
     rows.sort(key=lambda r: (SORTS[sort](r), r["found"]), reverse=desc)  # ties: newest first
     if sort in ("score", "pay", "fit"):  # jobs with no score or pay listed stay at the bottom either way
         rows = [r for r in rows if SORTS[sort](r)] + [r for r in rows if not SORTS[sort](r)]
+    if show == "followup":  # however old the job, longest wait first; the sort buttons don't apply
+        rows = sorted(waiting, key=lambda r: last_touch(r)[0])
     q = lambda **kw: "?" + "&".join(f"{k}={v}" for k, v in {"status": show, "days": days, "sort": sort,
                                                                 "dir": "desc" if desc else "asc", **kw}.items())
     status_btns = "".join(
-        btn(s.capitalize(), q(status=s), extra=" aria-current=page" if s == show else "") for s in STATUSES + ["all"])
+        btn(f"Follow up ({len(waiting)})" if s == "followup" else s.capitalize(), q(status=s),
+            extra=" aria-current=page" if s == show else "") for s in ["followup", *STATUSES, "all"])
     sort_btns = "".join(  # tap the active one again to flip the order
         btn(label + ((" ↓" if desc else " ↑") if key == sort else ""),
             q(sort=key, dir=("asc" if desc else "desc") if key == sort else "desc"),
@@ -322,19 +332,64 @@ def index():
         return (f"<a class=job href='{url_for('job', job_id=r['id'])}'><div class='score{hi}'>{html.escape(r['score'] or '–')}</div>"
                 f"<div><h3>{html.escape(r['title'][:110])}</h3>"
                 f"<p class=meta>{html.escape(r['company'])} · {html.escape(r['location'][:40])}</p>"
-                f"<p class=meta>{pay} · {ago(r['found'])}{fit}{tag}</p>"
+                f"<p class=meta>{pay} · {touched(r) if show == 'followup' else ago(r['found'])}{fit}{tag}</p>"
                 f"</div></a>")
     phone = "".join(f"<p class='muted small'>On your phone: <span class=mono>http://{ip}:{PORT}</span></p>"
                     for ip in phone_ips())
-    body = page("Job finder", f"<h1>Jobs</h1><p class=muted>{len(rows)} {html.escape(show)} jobs from the last "
-                f"{days} days</p>{phone}<div class='row scroll'><nav class=seg aria-label=Status>{status_btns}</nav></div>"
-                f"<div class='row scroll'><span class=label>Sort</span><nav class=seg aria-label=Sort>{sort_btns}</nav></div>"
-                f"<div class=jobs>{''.join(card(r) for r in rows) or '<div class=card>Nothing here yet.</div>'}</div>",
+    summary = (f"{len(rows)} application{'' if len(rows) == 1 else 's'} with no news for {FOLLOW_UP_DAYS}+ days. Longest wait first."
+               if show == "followup" else f"{len(rows)} {html.escape(show)} jobs from the last {days} days")
+    sort_row = ("" if show == "followup" else
+                f"<div class='row scroll'><span class=label>Sort</span><nav class=seg aria-label=Sort>{sort_btns}</nav></div>")
+    empty = "Nobody is waiting on a follow-up." if show == "followup" else "Nothing here yet."
+    body = page("Job finder", f"<h1>Jobs</h1><p class=muted>{summary}</p>{phone}"
+                f"<div class='row scroll'><nav class=seg aria-label=Status>{status_btns}</nav></div>{sort_row}"
+                f"<div class=jobs>{''.join(card(r) for r in rows) or f'<div class=card>{empty}</div>'}</div>",
                 actions=btn("Settings", "/settings"))
     resp = make_response(body)
     resp.set_cookie("list", urllib.parse.urlencode({k: request.args[k] for k in LIST_KEYS if k in request.args}),
                     max_age=365 * 86400, httponly=True, samesite="Lax")
     return resp
+
+
+FOLLOW_UP_DAYS = 7
+# Notes are free text, written by hand and by the dashboard: "Applied 2026-10-30 ...", "2026-12-10: applied",
+# "Follow-up sent 2026-11-06", "2026-12-10: followed up".
+APPLIED_RE = re.compile(r"(?i)\bapplied\D{0,20}?(\d{4}-\d{2}-\d{2})|(\d{4}-\d{2}-\d{2}):\s*applied")
+SENT_RE = re.compile(r"(?i)follow-?up sent\D{0,5}(\d{4}-\d{2}-\d{2})|(\d{4}-\d{2}-\d{2}):\s*followed up")
+
+
+def last_touch(row):
+    """(ISO date, what) of your last contact with the employer: newest follow-up sent, else the applied date
+    in the notes, else the day the job was found (older rows don't always say when you applied)."""
+    sent = [a or b for a, b in SENT_RE.findall(row["notes"])]
+    if sent:
+        return max(sent), "followed up"
+    applied = [a or b for a, b in APPLIED_RE.findall(row["notes"])]
+    return (min(applied), "applied") if applied else (row["found"], "found")
+
+
+def due(row):
+    """An application with no news for FOLLOW_UP_DAYS since your last contact."""
+    cutoff = (dt.date.today() - dt.timedelta(days=FOLLOW_UP_DAYS)).isoformat()
+    return row["status"] == "applied" and last_touch(row)[0] <= cutoff
+
+
+def followup_text(row):
+    """A ready-to-send follow-up. The middle paragraph is followup_pitch in my_config.json (yours, git-ignored)."""
+    applied = [a or b for a, b in APPLIED_RE.findall(row["notes"])]  # the applied date, even after a follow-up
+    d = dt.date.fromisoformat(min(applied)) if applied else None
+    opener = f"I applied on {d:%B} {d.day} for {row['title']}" if d else f"I recently applied for {row['title']}"
+    pitch = jf.CFG.get("followup_pitch", "")
+    return "\n\n".join(filter(None, [
+        f"Subject: Following up: {row['title']}", "Hi [first name],",
+        f"{opener} and wanted to check where things stand.", pitch,
+        "Is the team still reviewing candidates? I'd welcome a conversation.", letters.contact_block()]))
+
+
+def touched(row):
+    """'applied 9d ago' / 'followed up 8d ago' / 'found 20d ago' (no applied date in the notes)."""
+    when, what = last_touch(row)
+    return f"{what} {ago(when).lower()}"
 
 
 def ago(day):
@@ -422,15 +477,10 @@ def job(job_id):
         flag_html = "".join(flag(l) for l in flags.splitlines()
                             if l.startswith("- ") and l != "- none") or "<div class=ok>No flags: every claim matched your facts file.</div>"
         dl = (btn("Download Word file", url_for("download", job_id=job_id))
-              + "<button class='btn btn--secondary' type=button onclick='copyLetter(this)'>Copy letter text</button>")
+              + "<button class='btn btn--secondary' type=button onclick=\"copyText(this,'letter')\">Copy letter text</button>")
         out = (f"<div class=card><h2>Your cover letter</h2><p class='label'>Written {html.escape(when)}</p>"
                f"<p class=label>Fact-check</p>{flag_html}<div class='row stack'>{dl}</div>"
-               f"<pre id=letter>{html.escape(letter)}</pre></div>"
-               # the phone reaches the dashboard over plain http, where navigator.clipboard is blocked,
-               # so copy through a selected textarea instead
-               "<script>function copyLetter(b){const t=document.createElement('textarea');"
-               "t.value=document.getElementById('letter').textContent;document.body.appendChild(t);t.select();"
-               "document.execCommand('copy');t.remove();b.textContent='Copied';}</script>")
+               f"<pre id=letter>{html.escape(letter)}</pre></div>")
     err = request.args.get("error")
     run = RUNS.get(job_id)
     if run and run["done"]:  # finished since the last refresh: show its error once, the letter shows below
@@ -458,6 +508,16 @@ def job(job_id):
                       f"<p class='muted small'>{html.escape(letters.usage_line())}</p>"
                       f"<div class='row stack'><button class='btn btn--primary'>Write cover letter</button>"
                       f"{btn('Letter settings', '/settings')}</div></form></div>")
+    follow_html = ""
+    if row["status"] == "applied":  # the job here is the follow-up, not a letter
+        head = ("Time to follow up" if due(row) else "Follow-up") + f" <span class='muted small'>· {touched(row)}</span>"
+        follow_html = (f"<div class=card><h2>{head}</h2><p class='muted small'>Fill in the name, then send it by email "
+                       f"or as a LinkedIn message to their recruiter.</p>"
+                       f"<label class=field><span>Draft</span><textarea id=followup rows=12>"
+                       f"{html.escape(followup_text(row))}</textarea></label>"
+                       f"<form method=post action='{url_for('followed', job_id=job_id)}' class='row stack' style='margin:0'>"
+                       f"<button class='btn btn--secondary' type=button onclick=\"copyText(this,'followup')\">Copy draft</button>"
+                       f"<button class='btn btn--primary'>I sent it</button></form></div>")
     pay = f"${int(row['pay_max']):,}" if row["pay_max"].isdigit() else "pay not listed"
     t = fits().get(job_id)
     fit_html = (f"<div class=card><p class=label>LLM fit</p><p style='margin:0'><span class=mono>{t['fit']}/100</span> · "
@@ -475,7 +535,7 @@ def job(job_id):
                 f"{fit_html}<div class='row fill'>{links}</div>"
                 f"<form method=post action='{url_for('status', job_id=job_id)}' class='row scroll'>"
                 f"<span class=label>Status</span><div class=seg role=group aria-label=Status>{status_btns}</div>"
-                f"<input type=hidden name=reason></form>{notes_html}{msg_html}{err_html}"
+                f"<input type=hidden name=reason></form>{notes_html}{msg_html}{err_html}{follow_html}"
                 # read the job before writing for it: posting first, then the letter you have, then the writer
                 f"<details class=card><summary>Job posting<span class=peek>{html.escape(' '.join(posting.split())[:240].rsplit(' ', 1)[0])}…"
                 f"</span></summary><pre>{html.escape(posting)}</pre></details>"
@@ -620,10 +680,23 @@ def status(job_id):
     for r in rows:
         if r["id"] == job_id:
             r["status"] = new
-            if reason:
-                r["notes"] = " | ".join(filter(None, [r["notes"], f"{dt.date.today()}: {new}: {reason}"]))
+            if reason or new == "applied":  # the applied date starts the follow-up clock
+                r["notes"] = " | ".join(filter(None, [r["notes"], f"{dt.date.today()}: {new}" + (f": {reason}" if reason else "")]))
     write_tracker(rows)
     return redirect(url_for("job", job_id=job_id))
+
+
+@app.post("/job/<job_id>/followed")
+def followed(job_id):
+    """You sent a follow-up: note the date, which restarts the FOLLOW_UP_DAYS clock."""
+    rows = read_tracker()
+    for r in rows:
+        if r["id"] == job_id:
+            r["notes"] = " | ".join(filter(None, [r["notes"], f"{dt.date.today()}: followed up"]))
+            write_tracker(rows)
+            return redirect(url_for("job", job_id=job_id, msg=f"Noted. It comes back to Follow up in "
+                                    f"{FOLLOW_UP_DAYS} days if there's still no news."))
+    abort(404)
 
 
 @app.post("/job/<job_id>/fact")

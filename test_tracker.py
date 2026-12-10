@@ -85,7 +85,11 @@ def test_status_reason_goes_to_notes():
         c.post("/job/b2/status", data={"status": "applied", "reason": ""}, **kw)  # reason is optional
         a, b = dashboard.read_tracker()
         assert a["status"] == "skip" and a["notes"].startswith("old note | ") and a["notes"].endswith(": skip: pay too low")
-        assert b["status"] == "applied" and b["notes"] == ""
+        assert b["status"] == "applied" and b["notes"] == f"{dashboard.dt.date.today()}: applied"  # starts the follow-up clock
+        c.post("/job/b2/followed", **kw)
+        assert dashboard.read_tracker()[1]["notes"].endswith(": followed up")
+        assert "Follow-up" in c.get("/job/b2", **kw).get_data(as_text=True)
+        assert "Follow up (0)" in c.get("/?status=followup", **kw).get_data(as_text=True)
         assert "pay too low" in c.get("/job/a1", **kw).get_data(as_text=True)
 
 
