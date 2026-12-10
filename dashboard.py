@@ -24,7 +24,7 @@ import urllib.parse
 import datetime as dt
 from pathlib import Path
 
-from flask import Flask, abort, redirect, request, send_file, url_for
+from flask import Flask, abort, make_response, redirect, request, send_file, url_for
 
 import job_finder as jf
 import letters
@@ -278,8 +278,17 @@ def find_row(job_id):
     abort(404)
 
 
+LIST_KEYS = ("status", "days", "sort", "dir")  # the job list's filter and sort, remembered in a cookie
+
+
 @app.route("/")
 def index():
+    # Plain "/" (back from a job, the brand link) returns to the last filter and sort you picked
+    if not request.args and request.cookies.get("list"):
+        saved = urllib.parse.parse_qs(request.cookies["list"])
+        q = {k: saved[k][0] for k in LIST_KEYS if k in saved}
+        if q:
+            return redirect("/?" + urllib.parse.urlencode(q))
     show = request.args.get("status", "new")
     days = int(request.args.get("days", 14))
     since = (dt.date.today() - dt.timedelta(days=days)).isoformat()
@@ -317,11 +326,15 @@ def index():
                 f"</div></a>")
     phone = "".join(f"<p class='muted small'>On your phone: <span class=mono>http://{ip}:{PORT}</span></p>"
                     for ip in phone_ips())
-    return page("Job finder", f"<h1>Jobs</h1><p class=muted>{len(rows)} {html.escape(show)} jobs from the last "
+    body = page("Job finder", f"<h1>Jobs</h1><p class=muted>{len(rows)} {html.escape(show)} jobs from the last "
                 f"{days} days</p>{phone}<div class='row scroll'><nav class=seg aria-label=Status>{status_btns}</nav></div>"
                 f"<div class='row scroll'><span class=label>Sort</span><nav class=seg aria-label=Sort>{sort_btns}</nav></div>"
                 f"<div class=jobs>{''.join(card(r) for r in rows) or '<div class=card>Nothing here yet.</div>'}</div>",
                 actions=btn("Settings", "/settings"))
+    resp = make_response(body)
+    resp.set_cookie("list", urllib.parse.urlencode({k: request.args[k] for k in LIST_KEYS if k in request.args}),
+                    max_age=365 * 86400, httponly=True, samesite="Lax")
+    return resp
 
 
 def ago(day):
