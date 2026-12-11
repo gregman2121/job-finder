@@ -8,12 +8,21 @@ for the atomic write + tracker.csv.bak. Prints ADDED <id> or SKIP <id> (already 
 import argparse
 import datetime as dt
 import hashlib
+import json
 
 import dashboard
 
 
+def mark_seen(job_id):
+    """The finder skips only jobs in seen.json, so without this it re-adds the same job as a second row."""
+    seen = dashboard.jf.load_seen()
+    if job_id not in seen:
+        dashboard.jf.SEEN_FILE.write_text(json.dumps(sorted(seen | {job_id})), encoding="utf-8")
+
+
 def add(title, company, location, pay_max, url, notes):
     job_id = hashlib.sha1(f"{company}|{title}".lower().encode()).hexdigest()[:12]
+    mark_seen(job_id)
     rows = dashboard.read_tracker()
     if any(r["id"] == job_id or (r["title"].lower(), r["company"].lower()) == (title.lower(), company.lower()) for r in rows):
         return "SKIP", job_id

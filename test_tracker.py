@@ -152,6 +152,16 @@ def test_closing_pc_tab_stops_only_when_idle():
         dashboard.threading.Timer, dashboard.os._exit, dashboard.tailscale = real_timer, real_exit, real_ts
 
 
+def test_add_job_marks_seen():
+    import add_job
+    with tempfile.TemporaryDirectory() as d:
+        jf.TRACKER, jf.SEEN_FILE = Path(d) / "t.csv", Path(d) / "seen.json"
+        jf.TRACKER.write_text("id,found,score,title,company,location,pay_max,url,status,notes\n", encoding="utf-8-sig")
+        status, job_id = add_job.add("Integration Engineer", "Acme", "Remote", 150000, "https://a.b", "n")
+        assert status == "ADDED" and job_id in jf.load_seen()  # so the 6 AM run can't add it a second time
+        assert add_job.add("Integration Engineer", "ACME", "Remote", 0, "https://a.b", "n")[0] == "SKIP"
+
+
 def test_docx_has_word_type():
     import mimetypes
     assert mimetypes.guess_type("a.docx")[0].endswith("wordprocessingml.document")  # else Android saves ".bin"
@@ -161,6 +171,7 @@ if __name__ == "__main__":
     test_docx_has_word_type()
     test_board_links_get_careers_search()
     test_write_tracker_is_safe()
+    test_add_job_marks_seen()
     test_dashboard_before_first_run()
     test_dashboard_shows_fit()
     test_status_reason_goes_to_notes()

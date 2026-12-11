@@ -469,14 +469,29 @@ def add_triage(jobs):
         return
     try:
         import triage  # here, not at the top: triage.py imports this file
-        res = triage.triage(jobs)
+        back = triage_backlog(triage, {j["id"] for j in jobs})
+        res = triage.triage(jobs + back)
     except (Exception, SystemExit) as e:  # gemini() calls sys.exit when GEMINI_API_KEY isn't set
         print(f"  ! triage skipped: {type(e).__name__}: {e}", file=sys.stderr)
         return
     for j in jobs:
         if j["id"] in res:
             j["triage"] = res[j["id"]]
-    print(f"Triage: {len(res)} of {len(jobs)}")
+    print(f"Triage: {sum(j['id'] in res for j in jobs)} of {len(jobs)}"
+          + (f", plus {sum(j['id'] in res for j in back)} of {len(back)} missed earlier" if back else ""))
+
+
+def triage_backlog(triage, skip, days=14):
+    """Recent "new" tracker jobs with no fit score yet (Gemini was busy that morning). Seen jobs never come back
+    through the feeds, so without this they'd stay unscored for good."""
+    if not TRACKER.exists():
+        return []
+    done = {k.split(":")[0] for k in triage.load()}
+    since = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+    cache = load_cache()
+    with TRACKER.open(newline="", encoding="utf-8-sig") as f:
+        return [cache[r["id"]] for r in csv.DictReader(f) if r["status"] == "new" and r["found"] >= since
+                and r["id"] in cache and r["id"] not in done and r["id"] not in skip]
 
 
 # ---------- output ----------

@@ -120,7 +120,13 @@ December; update `col` in `config.json` when it does.
 
 ## Sources
 
-All free and public. LinkedIn and Indeed are left out on purpose: their terms ban scraping.
+All free and public. LinkedIn and Indeed are left out on purpose: their terms ban scraping. A job you find
+by hand (an Indeed alert, an email) goes in with `add_job.py`, which skips duplicates and tells the next run
+it's already seen:
+
+```
+python add_job.py --title "..." --company "..." --location "Remote" --pay-max 150000 --url "..." --notes "..."
+```
 
 | Source | What | Notes |
 |---|---|---|

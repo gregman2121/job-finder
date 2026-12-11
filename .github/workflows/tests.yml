@@ -15,6 +15,7 @@ jobs:
       - run: pip install -r requirements-letters.txt
       - run: python test_tracker.py
       - run: python test_triage.py
+      - run: python test_score.py
       - run: python test_followup.py
       - run: python test_setup.py
       - run: python test_install.py

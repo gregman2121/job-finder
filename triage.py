@@ -61,7 +61,7 @@ def load():
 
 def triage(jobs, say=print):
     """{job id: {"fit", "reason", "model"}} for each job, from cache where possible. A job that fails twice
-    is left out (and retried next time) rather than stopping the batch."""
+    is left out rather than stopping the batch; job_finder.triage_backlog retries it on a later morning."""
     cache, out, last = load(), {}, 0.0
     rules = letters.for_reader(RULES)  # the author's text unless my_config.json sets another pronoun
     for n, j in enumerate(jobs, 1):
