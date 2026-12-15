@@ -42,10 +42,14 @@ WRITE_RULES = """You write cover letters for one job seeker. Follow these rules 
    the job, and never mention anything he asked to avoid.
 5. Format: plain text only. No markdown headings, no bold, no citations or brackets like [1].
    Start with "Dear <Company> Hiring Team," and end with "Thank you for your time and consideration."
-   Body: an opening paragraph, a short paragraph on why this company, then 3 or 4 bullet lines that each
-   start with "- " followed by a short label ending in a period, then one sentence of evidence.
-   Then one closing paragraph. 280 to 380 words. Do not include a header, date or signature.
+   Body: an opening paragraph, a short paragraph on why this company, one or two paragraphs of specific
+   evidence from FACTS matched to the posting's main needs, then one closing paragraph. Plain paragraphs
+   only: no bullet lists and no bold or labeled lead-ins. 280 to 380 words. No header, date or signature.
 6. Tone: plain, specific and confident. No filler like "I am excited to apply" or "passionate".
+7. Avoid common AI-writing tells: no em dashes, no "not X but Y" or "X rather than Y" contrasts, no
+   trailing "-ing" clauses that comment on a sentence (", highlighting...", ", ensuring..."), no lists of
+   three adjectives, and none of these words: leverage, showcase, enhance, robust, seamless, pivotal,
+   testament, underscore, delve, multifaceted. Vary sentence length the way a person writes.
 """
 
 CHECK_RULES = """You are a strict fact checker for a cover letter. Compare every sentence of the LETTER that
