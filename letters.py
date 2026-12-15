@@ -541,7 +541,7 @@ def write_letter(job_id, say=lambda msg: None, model=None, effort=None):
 
     today = dt.date.today()
     letter = (f"{contact_block()}\n\n{today:%B} {today.day}, {today.year}\n\n"
-              f"{company_of(title)} Hiring Team\n\n{body}\n\nSincerely,\n\n{contact_block().splitlines()[0]}")
+              f"{body}\n\nSincerely,\n\n{contact_block().splitlines()[0]}")
     flag_txt = "\n".join(f"- \"{f['sentence']}\": {f['problem']}" for f in flags) or "- none"
     docx = save_docx(letter, company_of(title))
     kit = KITS / f"{job_id}.md"
